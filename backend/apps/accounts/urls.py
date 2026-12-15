@@ -1,0 +1,40 @@
+from django.urls import path
+
+from .views import (
+    Confirm2faView,
+    Disable2faView,
+    ForgotPasswordView,
+    InviteAcceptView,
+    InviteCreateView,
+    InviteVerifyView,
+    LoginView,
+    LogoutView,
+    MeView,
+    PasswordChangeView,
+    RefreshView,
+    RegenerateBackupCodesView,
+    ResetPasswordView,
+    Setup2faView,
+    Status2faView,
+    Verify2faView,
+)
+
+urlpatterns = [
+    path("auth/login/", LoginView.as_view(), name="auth-login"),
+    path("auth/login/verify-2fa/", Verify2faView.as_view(), name="auth-verify-2fa"),
+    path("auth/2fa/setup/", Setup2faView.as_view(), name="auth-2fa-setup"),
+    path("auth/2fa/confirm/", Confirm2faView.as_view(), name="auth-2fa-confirm"),
+    path("auth/2fa/status/", Status2faView.as_view(), name="auth-2fa-status"),
+    path("auth/2fa/disable/", Disable2faView.as_view(), name="auth-2fa-disable"),
+    path("auth/2fa/backup-codes/regenerate/", RegenerateBackupCodesView.as_view(), name="auth-2fa-backup-regenerate"),
+    path("auth/refresh/", RefreshView.as_view(), name="auth-refresh"),
+    path("auth/logout/", LogoutView.as_view(), name="auth-logout"),
+    path("auth/me/", MeView.as_view(), name="auth-me"),
+    path("auth/password/change/", PasswordChangeView.as_view(), name="auth-password-change"),
+    path("auth/password/forgot/", ForgotPasswordView.as_view(), name="auth-password-forgot"),
+    path("auth/password/reset/", ResetPasswordView.as_view(), name="auth-password-reset"),
+    path("auth/password/reset-confirm/", ResetPasswordView.as_view(), name="auth-password-reset-confirm"),
+    path("auth/invite/", InviteCreateView.as_view(), name="auth-invite-create"),
+    path("auth/invite/verify/", InviteVerifyView.as_view(), name="auth-invite-verify"),
+    path("auth/invite/accept/", InviteAcceptView.as_view(), name="auth-invite-accept"),
+]

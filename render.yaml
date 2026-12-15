@@ -1,0 +1,119 @@
+# Webryxon Admin Panel — Render Blueprint
+# Backend web service + frontend static site + hourly invitation-expiry cron.
+# The daily product-sync cron job is added in the Products step (sync_products command).
+services:
+  - type: web
+    name: webryxon-admin-api
+    runtime: python
+    rootDir: backend
+    buildCommand: ./build.sh
+    startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 120
+    healthCheckPath: /api/health/
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DJANGO_SETTINGS_MODULE
+        value: config.settings.prod
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_DEBUG
+        value: "False"
+      # Fernet key: generate once with
+      #   python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+      # and paste it here. BACK IT UP — losing it invalidates all TOTP secrets.
+      - key: TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: DJANGO_ALLOWED_HOSTS
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: CSRF_TRUSTED_ORIGINS
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: DB_CONN_MAX_AGE
+        value: "60"
+      - key: DB_CONNECT_RETRIES
+        value: "3"
+      - key: DB_CONNECT_RETRY_DELAY
+        value: "0.5"
+      - key: DEFAULT_FROM_EMAIL
+        value: "Webryxon Admin <webryxon@gmail.com>"
+      - key: EMAIL_HOST
+        value: "smtp.gmail.com"
+      - key: EMAIL_PORT
+        value: "587"
+      - key: EMAIL_USE_TLS
+        value: "True"
+      - key: EMAIL_HOST_USER
+        value: "webryxon@gmail.com"
+      - key: EMAIL_HOST_PASSWORD
+        sync: false
+      # First Super Admin seed (remove SEED_ADMIN_PASSWORD after seeding).
+      - key: SEED_ADMIN_EMAIL
+        sync: false
+      - key: SEED_ADMIN_PASSWORD
+        sync: false
+      - key: SEED_ADMIN_FULL_NAME
+        sync: false
+      # ERP product seed (used by seed_erp_product in the Products step).
+      - key: ERP_BASE_URL
+        sync: false
+      - key: ERP_PLATFORM_API_KEY
+        sync: false
+
+  - type: web
+    name: webryxon-admin-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_BASE_URL
+        sync: false
+
+  - type: cron
+    name: webryxon-admin-cron
+    runtime: python
+    rootDir: backend
+    schedule: "0 * * * *"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python manage.py expire_invitations
+    envVars:
+      - key: DJANGO_SETTINGS_MODULE
+        value: config.settings.prod
+      - key: DATABASE_URL
+        sync: false
+      - key: DJANGO_SECRET_KEY
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY
+        sync: false
+
+  - type: cron
+    name: webryxon-admin-sync
+    runtime: python
+    rootDir: backend
+    schedule: "0 2 * * *"
+    buildCommand: pip install -r requirements.txt
+    startCommand: python manage.py sync_products
+    envVars:
+      - key: DJANGO_SETTINGS_MODULE
+        value: config.settings.prod
+      - key: DATABASE_URL
+        sync: false
+      - key: DJANGO_SECRET_KEY
+        sync: false
+      - key: TOKEN_ENCRYPTION_KEY
+        sync: false
+      - key: ERP_BASE_URL
+        sync: false
+      - key: ERP_PLATFORM_API_KEY
+        sync: false

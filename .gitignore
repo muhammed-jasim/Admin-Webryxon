@@ -1,0 +1,17 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+backend/db.sqlite3
+backend/staticfiles/
+backend/backups/
+node_modules/
+frontend/dist/
+frontend/.env.local
+frontend/.env.production
+coverage/
+htmlcov/
