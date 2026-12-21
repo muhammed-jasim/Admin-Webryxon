@@ -3,7 +3,7 @@ name: CI/CD — Test, Build & Deploy to Render
 # Runs backend tests + frontend typecheck/build on every PR and push to main.
 # After checks pass on main (or manual dispatch), triggers Render Deploy Hooks
 # if configured in GitHub repository secrets:
-#   - RENDER_DEPLOY_HOOK_URL          (required to trigger webryxon-admin-api)
+#   - RENDER_DEPLOY_HOOK_URL          (required to trigger admin-webryxon)
 #   - RENDER_FRONTEND_DEPLOY_HOOK_URL (optional, for webryxon-admin-web static site)
 #
 # Leave RENDER_DEPLOY_HOOK_URL unset if you rely on Render's native GitHub
@@ -77,7 +77,7 @@ jobs:
 
       - name: Typecheck & build production bundle
         env:
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://webryxon-admin-api.onrender.com/api/v1' }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://admin-webryxon.onrender.com/api/v1' }}
         run: npm run build
 
   deploy-render:
@@ -95,7 +95,7 @@ jobs:
             echo "::warning::RENDER_DEPLOY_HOOK_URL secret is not set — skipping backend deploy hook."
             exit 0
           fi
-          echo "Triggering Render deploy for webryxon-admin-api..."
+          echo "Triggering Render deploy for admin-webryxon..."
           curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"
           echo ""
 

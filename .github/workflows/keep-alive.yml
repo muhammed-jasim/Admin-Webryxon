@@ -24,7 +24,7 @@ jobs:
     steps:
       - name: Ping /api/health/ (wakes Render + Postgres SELECT 1)
         env:
-          HEALTH_URL: ${{ vars.ADMIN_HEALTH_URL || 'https://webryxon-admin-api.onrender.com/api/health/' }}
+          HEALTH_URL: ${{ vars.ADMIN_HEALTH_URL || 'https://admin-webryxon.onrender.com/api/health/' }}
         run: |
           for attempt in 1 2 3; do
             echo "Attempt $attempt: GET $HEALTH_URL"
