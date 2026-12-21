@@ -17,8 +17,8 @@ export default function ResetPasswordPage() {
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
-    if (newPassword.length < 12) {
-      setError('Password must be at least 12 characters.');
+    if (newPassword.length < 6) {
+      setError('Password must be at least 6 characters.');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -37,7 +37,7 @@ export default function ResetPasswordPage() {
   };
 
   return (
-    <AuthLayout title="Set a new password" subtitle="Use at least 12 characters — a mix of letters, numbers and symbols is strongest.">
+    <AuthLayout title="Set a new password" subtitle="Use at least 6 characters — a mix of letters, numbers and symbols is strongest.">
       {done ? (
         <Stack spacing={2}>
           <Alert severity="success">Password updated. You can now sign in with your new password.</Alert>

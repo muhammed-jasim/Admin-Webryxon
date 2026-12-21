@@ -49,7 +49,7 @@ export default function AcceptInvitePage() {
     event.preventDefault();
     setError(null);
     if (!fullName.trim()) return setError('Full name is required.');
-    if (password.length < 12) return setError('Password must be at least 12 characters.');
+    if (password.length < 6) return setError('Password must be at least 6 characters.');
     if (password !== confirmPassword) return setError('Passwords do not match.');
     setLoading(true);
     try {
@@ -110,7 +110,7 @@ export default function AcceptInvitePage() {
               autoFocus
             />
             <TextField
-              label="Password (12+ characters)"
+              label="Password (6+ characters)"
               type="password"
               autoComplete="new-password"
               value={password}

@@ -70,8 +70,8 @@ export default function SecurityPage() {
   const handlePasswordChange = async (event: FormEvent) => {
     event.preventDefault();
     setSheetError(null);
-    if (newPassword.length < 12) {
-      setSheetError('New password must be at least 12 characters.');
+    if (newPassword.length < 6) {
+      setSheetError('New password must be at least 6 characters.');
       return;
     }
     if (newPassword !== confirmNewPassword) {
@@ -233,7 +233,7 @@ export default function SecurityPage() {
       <AppCard padding={0}>
         <ListRow
           title="Change password"
-          subtitle="Minimum 12 characters"
+          subtitle="Minimum 6 characters"
           leading={<LockOutlinedIcon color="action" fontSize="small" />}
           showChevron
           divider={false}
@@ -272,7 +272,7 @@ export default function SecurityPage() {
               required
             />
             <FormField
-              label="New password (12+ chars)"
+              label="New password (6+ chars)"
               type="password"
               autoComplete="new-password"
               value={newPassword}
