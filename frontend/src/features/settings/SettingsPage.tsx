@@ -1,4 +1,5 @@
 import { Avatar, Button, Stack, Typography } from '@mui/material';
+import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
 import LogoutOutlinedIcon from '@mui/icons-material/LogoutOutlined';
 import { useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
@@ -8,6 +9,7 @@ import { logoutUser } from '../auth/authSlice';
 import { useTopBar } from '../../components/layout/TopBarContext';
 import { AppCard, ListRow, SegmentedControl, StatusBadge } from '../../components/ui';
 import { useConfirm } from '../../components/common/ConfirmDialog';
+import { usePwaInstall } from '../../utils/pwa';
 
 const ROLE_LABELS: Record<string, string> = {
   super_admin: 'Super Admin',
@@ -19,6 +21,7 @@ export default function SettingsPage() {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
   const confirm = useConfirm();
+  const { canInstall, promptInstall } = usePwaInstall();
   const user = useSelector((state: RootState) => state.auth.user);
   const themeMode = useSelector((state: RootState) => state.ui.themeMode);
 
@@ -93,6 +96,22 @@ export default function SettingsPage() {
           ]}
         />
       </Stack>
+
+      {canInstall && (
+        <Stack spacing={1}>
+          <Typography variant="subtitle1">App</Typography>
+          <AppCard padding={0}>
+            <ListRow
+              title="Install Webryxon Admin"
+              subtitle="Add to your home screen or desktop for standalone access"
+              leading={<DownloadOutlinedIcon color="primary" fontSize="small" />}
+              showChevron
+              divider={false}
+              onClick={() => void promptInstall()}
+            />
+          </AppCard>
+        </Stack>
+      )}
 
       {/* Account & Security */}
       <Stack spacing={1}>
