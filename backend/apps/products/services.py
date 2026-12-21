@@ -104,23 +104,28 @@ def upsert_account(product, acc):
         return None
     sub_data = acc.get("subscription") or {}
     status = (sub_data.get("status") or "").strip()
+    defaults = {
+        "name": acc.get("name") or f"Tenant {external_id}",
+        "owner_name": acc.get("owner_name") or "",
+        "owner_email": acc.get("owner_email") or "",
+        "owner_phone": acc.get("owner_phone") or "",
+        "industry_profile": acc.get("industry_profile") or "",
+        "industry_profile_code": acc.get("industry_profile_code") or "",
+        "industry_subtype": acc.get("industry_subtype") or "",
+        "is_onboarded": bool(acc.get("is_onboarded")),
+        "is_active": status != Subscription.Status.SUSPENDED,
+        "usage_summary": acc.get("usage") or {},
+        "external_created_at": _parse_dt(acc.get("created_at")),
+        "raw": acc,
+    }
+    # God-mode company fields (present on newer ERP payloads; never wipe on old ones).
+    for field in ("phone", "address", "tax_number", "state", "country_code", "currency_code"):
+        if field in acc:
+            defaults[field] = acc.get(field) or ""
     tenant, _created = Tenant.objects.update_or_create(
         product=product,
         external_id=external_id,
-        defaults={
-            "name": acc.get("name") or f"Tenant {external_id}",
-            "owner_name": acc.get("owner_name") or "",
-            "owner_email": acc.get("owner_email") or "",
-            "owner_phone": acc.get("owner_phone") or "",
-            "industry_profile": acc.get("industry_profile") or "",
-            "industry_profile_code": acc.get("industry_profile_code") or "",
-            "industry_subtype": acc.get("industry_subtype") or "",
-            "is_onboarded": bool(acc.get("is_onboarded")),
-            "is_active": status != Subscription.Status.SUSPENDED,
-            "usage_summary": acc.get("usage") or {},
-            "external_created_at": _parse_dt(acc.get("created_at")),
-            "raw": acc,
-        },
+        defaults=defaults,
     )
 
     plan_code = (sub_data.get("effective_plan_code") or sub_data.get("plan_code") or "").strip()
@@ -144,10 +149,52 @@ def upsert_account(product, acc):
             "trial_end": _parse_dt(sub_data.get("trial_end")),
             "plan_start": _parse_dt(sub_data.get("plan_start")),
             "renewal_date": _parse_date(sub_data.get("renewal_date")),
-            "raw": sub_data,
+            "raw": {**sub_data, "plan_prices": acc.get("plan_prices") or {}},
         },
     )
+    # Full-detail payloads carry every ERP user of the company.
+    users = acc.get("users")
+    if isinstance(users, list) and users:
+        upsert_account_users(product, tenant, users)
     return tenant
+
+
+def upsert_account_users(product, tenant, users):
+    """Upsert ERP user payloads into TenantUser mirrors. Returns count upserted."""
+    from apps.subscriptions.models import TenantUser
+
+    count = 0
+    for udata in users or []:
+        external_user_id = str(udata.get("id") or "")
+        if not external_user_id:
+            continue
+        TenantUser.objects.update_or_create(
+            tenant=tenant,
+            external_user_id=external_user_id,
+            defaults={
+                "product": product,
+                "email": udata.get("email") or "",
+                "full_name": udata.get("full_name") or "",
+                "phone": udata.get("phone") or "",
+                "role": udata.get("role") or "",
+                "is_account_owner": bool(udata.get("is_account_owner")),
+                "is_active": bool(udata.get("is_active", True)),
+                "custom_role_name": udata.get("custom_role_name") or "",
+                "external_last_login_at": _parse_dt(udata.get("last_login_at")),
+                "external_created_at": _parse_dt(udata.get("created_at")),
+                "raw": udata,
+            },
+        )
+        count += 1
+    return count
+
+
+def sync_account_users(product, tenant):
+    """Fetch one tenant's ERP users live and mirror them. Raises ProductUpstreamError."""
+    adapter = get_adapter(product)
+    payload = adapter.list_account_users(tenant.external_id)
+    users = payload.get("results") or payload.get("users") or []
+    return upsert_account_users(product, tenant, users)
 
 
 def sync_single_account(product, account_payload):

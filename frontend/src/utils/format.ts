@@ -44,14 +44,6 @@ export function formatCurrency(value: string | number | null | undefined, curren
   }).format(amount);
 }
 
-export function formatMoneyShort(value: string | number | null | undefined): string {
-  if (value === null || value === undefined || value === '') return '₹0';
-  const amount = typeof value === 'string' ? Number(value) : value;
-  if (amount >= 100000) return `₹${(amount / 100000).toFixed(1).replace(/\.0$/, '')}L`;
-  if (amount >= 1000) return `₹${(amount / 1000).toFixed(1).replace(/\.0$/, '')}k`;
-  return formatCurrency(amount);
-}
-
 export function prettyStatus(status: string | null | undefined): string {
   if (!status) return '—';
   return status

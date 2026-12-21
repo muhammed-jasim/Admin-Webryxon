@@ -20,6 +20,7 @@ class ProductSerializer(serializers.ModelSerializer):
             "name",
             "slug",
             "description",
+            "environment",
             "status",
             "adapter_key",
             "base_url",

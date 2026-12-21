@@ -1,47 +1,27 @@
 import AppsOutlinedIcon from '@mui/icons-material/AppsOutlined';
-import DashboardOutlinedIcon from '@mui/icons-material/DashboardOutlined';
-import PeopleOutlinedIcon from '@mui/icons-material/PeopleOutlined';
-import SecurityOutlinedIcon from '@mui/icons-material/SecurityOutlined';
+import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined';
+import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined';
+import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
 import type { SvgIconComponent } from '@mui/icons-material';
 import type { AdminRole, AdminUser } from '../features/auth/authSlice';
 
-/**
- * Central navigation definition (ported pattern from ERP `config/navigation.js`):
- * one MUI Outlined icon set, role visibility, mobile-primary flags.
- * Business modules are appended here as each step lands.
- */
 export interface NavItem {
   key: string;
   label: string;
-  /** Shorter label for the 5-slot mobile pill nav (avoids truncation). */
-  mobileLabel?: string;
   path: string;
   icon: SvgIconComponent;
   roles: AdminRole[];
-  mobilePrimary: boolean;
-  /** Sidebar group heading this item renders under. */
-  section: string;
+  matchPrefixes: string[];
 }
 
-export const NAV_ITEMS: NavItem[] = [
+export const PRIMARY_NAV_ITEMS: NavItem[] = [
   {
-    key: 'dashboard',
-    label: 'Dashboard',
-    mobileLabel: 'Home',
+    key: 'home',
+    label: 'Home',
     path: '/dashboard',
-    icon: DashboardOutlinedIcon,
+    icon: HomeOutlinedIcon,
     roles: ['super_admin', 'admin', 'support'],
-    mobilePrimary: true,
-    section: 'Overview',
-  },
-  {
-    key: 'users',
-    label: 'Users',
-    path: '/users',
-    icon: PeopleOutlinedIcon,
-    roles: ['super_admin', 'admin', 'support'],
-    mobilePrimary: true,
-    section: 'Manage',
+    matchPrefixes: ['/dashboard'],
   },
   {
     key: 'products',
@@ -49,21 +29,31 @@ export const NAV_ITEMS: NavItem[] = [
     path: '/products',
     icon: AppsOutlinedIcon,
     roles: ['super_admin', 'admin', 'support'],
-    mobilePrimary: true,
-    section: 'Manage',
+    matchPrefixes: ['/products', '/users', '/plans', '/subscriptions'],
   },
   {
-    key: 'security',
-    label: 'Security',
-    path: '/security',
-    icon: SecurityOutlinedIcon,
+    key: 'activity',
+    label: 'Activity',
+    path: '/activity',
+    icon: HistoryOutlinedIcon,
     roles: ['super_admin', 'admin', 'support'],
-    mobilePrimary: true,
-    section: 'Account',
+    matchPrefixes: ['/activity'],
+  },
+  {
+    key: 'settings',
+    label: 'Settings',
+    path: '/settings',
+    icon: SettingsOutlinedIcon,
+    roles: ['super_admin', 'admin', 'support'],
+    matchPrefixes: ['/settings', '/security'],
   },
 ];
 
 export function getAccessibleNavItems(user: AdminUser | null): NavItem[] {
   if (!user) return [];
-  return NAV_ITEMS.filter((item) => item.roles.includes(user.role));
+  return PRIMARY_NAV_ITEMS.filter((item) => item.roles.includes(user.role));
+}
+
+export function isNavItemActive(item: NavItem, pathname: string): boolean {
+  return item.matchPrefixes.some((prefix) => pathname.startsWith(prefix));
 }

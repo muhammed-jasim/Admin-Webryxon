@@ -18,7 +18,7 @@ class ProductViewSet(viewsets.ModelViewSet):
     queryset = Product.objects.all()
     serializer_class = ProductSerializer
     lookup_field = "slug"
-    filterset_fields = ["status", "adapter_key"]
+    filterset_fields = ["status", "adapter_key", "environment"]
     search_fields = ["name", "slug", "description"]
     ordering_fields = ["sort_order", "name", "created_at"]
 

@@ -121,6 +121,24 @@ class SyncServiceTests(TestCase):
         call_command("seed_erp_product", base_url="https://example.test/api/platform/v1", api_key="key-12345678")
         self.assertEqual(Product.objects.filter(slug="erp").count(), 1)
 
+    def test_seed_creates_production_and_test_servers(self):
+        call_command(
+            "seed_erp_product",
+            base_url="https://example.test/api/platform/v1",
+            api_key="prod-key-12345678",
+            test_base_url="http://127.0.0.1:8002/api/platform/v1",
+        )
+        prod = Product.objects.get(slug="erp")
+        test = Product.objects.get(slug="erp-test")
+        self.assertEqual(prod.environment, Product.Environment.PRODUCTION)
+        self.assertEqual(test.environment, Product.Environment.TEST)
+        self.assertEqual(test.base_url, "http://127.0.0.1:8002/api/platform/v1")
+        self.assertTrue(test.has_api_key)  # falls back to the shared local key
+        self.assertNotEqual(prod.base_url, test.base_url)
+        # Idempotent for the test row too.
+        call_command("seed_erp_product", test_base_url="http://127.0.0.1:8002/api/platform/v1")
+        self.assertEqual(Product.objects.filter(slug="erp-test").count(), 1)
+
 
 class ProductApiTests(TestCase):
     def setUp(self):
@@ -189,3 +207,31 @@ class ProductApiTests(TestCase):
         client = self._client_for(self.support)
         res = client.post("/api/v1/products/erp/sync/")
         self.assertEqual(res.status_code, 403)
+
+
+class ERPAdapterSerializationTests(TestCase):
+    def test_request_serializes_date_objects_to_iso_strings(self):
+        import json
+        from datetime import date
+
+        from apps.products.adapters.erp import ERPAdapter
+
+        product = make_product()
+        adapter = ERPAdapter(product)
+        captured = {}
+
+        class _Resp:
+            status_code = 200
+
+            def json(self):
+                return {"ok": True}
+
+        def fake_request(method, url, params=None, data=None, headers=None, timeout=None):
+            captured.update(method=method, url=url, data=data, headers=headers)
+            return _Resp()
+
+        adapter.session.request = fake_request
+        adapter.change_plan("101", plan_code="pro", renewal_date=date(2027, 3, 15))
+        body = json.loads(captured["data"])
+        self.assertEqual(body["renewal_date"], "2027-03-15")
+        self.assertEqual(captured["headers"]["Content-Type"], "application/json")

@@ -1,7 +1,6 @@
 import axios, {
   type AxiosError,
   type AxiosInstance,
-  type AxiosRequestConfig,
   type InternalAxiosRequestConfig,
 } from 'axios';
 
@@ -19,10 +18,6 @@ const COLD_START_RETRY_STATUSES = new Set([502, 503, 504]);
 
 let accessToken: string | null = null;
 let onSessionExpired: (() => void) | null = null;
-
-export function getAccessToken(): string | null {
-  return accessToken;
-}
 
 export function setAccessToken(token: string | null): void {
   accessToken = token;
@@ -159,10 +154,6 @@ export function extractErrorMessage(error: unknown, fallback: string): string {
   }
   if (error instanceof Error) return error.message || fallback;
   return fallback;
-}
-
-export function postWithConfig<T>(url: string, data: unknown, config?: AxiosRequestConfig) {
-  return api.post<T>(url, data, config);
 }
 
 export default api;

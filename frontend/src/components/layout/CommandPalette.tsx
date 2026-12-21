@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  Chip,
   Dialog,
   DialogContent,
   InputAdornment,
@@ -12,12 +11,15 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+import AppsOutlinedIcon from '@mui/icons-material/AppsOutlined';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import LogoutOutlinedIcon from '@mui/icons-material/LogoutOutlined';
+import PeopleOutlinedIcon from '@mui/icons-material/PeopleOutlined';
 import SearchOutlinedIcon from '@mui/icons-material/SearchOutlined';
 import SecurityOutlinedIcon from '@mui/icons-material/SecurityOutlined';
-import SyncOutlinedIcon from '@mui/icons-material/SyncOutlined';
+import SubscriptionsOutlinedIcon from '@mui/icons-material/SubscriptionsOutlined';
+import WorkspacePremiumOutlinedIcon from '@mui/icons-material/WorkspacePremiumOutlined';
 import { useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import type { AppDispatch, RootState } from '../../app/store';
@@ -67,33 +69,57 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
         label: `Go to ${item.label}`,
         hint: item.path,
         icon: <Icon fontSize="small" />,
-        keywords: `${item.label} ${item.path} ${item.section}`,
+        keywords: `${item.label} ${item.path}`,
         run: go(item.path),
       };
     });
     const extra: PaletteAction[] = [
       {
+        id: 'nav-users',
+        label: 'All companies (Users)',
+        hint: '/users',
+        icon: <PeopleOutlinedIcon fontSize="small" />,
+        keywords: 'companies users tenants accounts',
+        run: go('/users'),
+      },
+      {
+        id: 'nav-plans',
+        label: 'All plans',
+        hint: '/plans',
+        icon: <WorkspacePremiumOutlinedIcon fontSize="small" />,
+        keywords: 'plans pricing tiers',
+        run: go('/plans'),
+      },
+      {
+        id: 'nav-subscriptions',
+        label: 'All subscriptions',
+        hint: '/subscriptions',
+        icon: <SubscriptionsOutlinedIcon fontSize="small" />,
+        keywords: 'subscriptions billing renewals',
+        run: go('/subscriptions'),
+      },
+      {
+        id: 'nav-products-list',
+        label: 'All servers & environments',
+        hint: '/products',
+        icon: <AppsOutlinedIcon fontSize="small" />,
+        keywords: 'servers environments products erp',
+        run: go('/products'),
+      },
+      {
         id: 'action-theme',
         label: themeMode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode',
-        hint: 'Appearance',
+        hint: 'Theme',
         icon: themeMode === 'dark' ? <LightModeOutlinedIcon fontSize="small" /> : <DarkModeOutlinedIcon fontSize="small" />,
-        keywords: 'theme dark light mode appearance',
+        keywords: 'theme dark light system appearance',
         run: () => {
           dispatch(setThemeMode(themeMode === 'dark' ? 'light' : 'dark'));
           onClose();
         },
       },
       {
-        id: 'action-sync',
-        label: 'Sync products',
-        hint: '/products',
-        icon: <SyncOutlinedIcon fontSize="small" />,
-        keywords: 'sync erp update refresh products',
-        run: go('/products'),
-      },
-      {
         id: 'action-security-setup',
-        label: 'Security & 2FA settings',
+        label: 'Security & 2FA',
         hint: '/security',
         icon: <SecurityOutlinedIcon fontSize="small" />,
         keywords: '2fa password security authenticator',
@@ -112,7 +138,6 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
       },
     ];
     return [...navActions, ...extra];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, themeMode, dispatch, navigate, onClose]);
 
   const filtered = useMemo(() => {
@@ -155,16 +180,11 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
                     <SearchOutlinedIcon fontSize="small" color="action" />
                   </InputAdornment>
                 ),
-                endAdornment: (
-                  <InputAdornment position="end">
-                    <Chip label="ESC" size="small" variant="outlined" sx={{ height: 22, fontSize: '0.6875rem' }} />
-                  </InputAdornment>
-                ),
               },
             }}
           />
           {filtered.length === 0 ? (
-            <EmptyStateView title="No matches" description="Try a different search — pages, sync, theme and security are available." />
+            <EmptyStateView title="No matches" description="Try searching for Home, Products, Companies, Plans, or Security." />
           ) : (
             <List disablePadding sx={{ maxHeight: 360, overflowY: 'auto' }}>
               {filtered.map((action, idx) => (
@@ -173,12 +193,15 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
                   selected={idx === selectedIndex}
                   onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => action.run()}
-                  sx={{ borderRadius: 2 }}
+                  sx={{ borderRadius: '12px' }}
                 >
-                  <ListItemIcon sx={{ minWidth: 38, color: idx === selectedIndex ? 'primary.main' : 'text.secondary' }}>
+                  <ListItemIcon sx={{ minWidth: 36, color: idx === selectedIndex ? 'primary.light' : 'text.secondary' }}>
                     {action.icon}
                   </ListItemIcon>
-                  <ListItemText primary={action.label} primaryTypographyProps={{ variant: 'body2', fontWeight: idx === selectedIndex ? 600 : 400 }} />
+                  <ListItemText
+                    primary={action.label}
+                    primaryTypographyProps={{ variant: 'body2', fontWeight: idx === selectedIndex ? 600 : 400 }}
+                  />
                   {action.hint && (
                     <Typography variant="caption" color="text.secondary" sx={{ fontFamily: 'monospace' }}>
                       {action.hint}
@@ -188,9 +211,6 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
               ))}
             </List>
           )}
-          <Typography variant="caption" color="text.secondary">
-            ↑↓ to navigate · ↵ to run · ESC to close
-          </Typography>
         </Stack>
       </DialogContent>
     </Dialog>

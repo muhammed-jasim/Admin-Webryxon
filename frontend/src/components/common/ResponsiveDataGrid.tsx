@@ -13,8 +13,9 @@ import { DataGrid, type GridColDef, type GridPaginationModel, type GridRowId, ty
 import { EmptyStateView, ErrorStateView, LoadingView, StaleRefreshNotice } from './StateViews';
 
 /**
- * Responsive data grid: MUI X DataGrid (server-side) on ≥md, card list below —
- * same pattern as ERP ResponsiveListTable, upgraded to DataGrid per spec.
+ * Responsive data grid:
+ * - Mobile (< md): clean stacked list card with minimal rows (no long tables).
+ * - Desktop (>= md): MUI X DataGrid with server-side pagination & sorting.
  */
 export default function ResponsiveDataGrid<T extends { id: number }>({
   columns,
@@ -60,7 +61,7 @@ export default function ResponsiveDataGrid<T extends { id: number }>({
   const hasRows = rows.length > 0;
 
   if (loading && !hasRows) {
-    return <LoadingView rows={4} delayMs={300} />;
+    return <LoadingView rows={4} delayMs={200} />;
   }
   if (error && !hasRows) {
     return <ErrorStateView message={error} onRetry={onRetry} />;
@@ -81,38 +82,48 @@ export default function ResponsiveDataGrid<T extends { id: number }>({
   if (isMobile) {
     const totalPages = Math.max(1, Math.ceil(rowCount / paginationModel.pageSize));
     return (
-      <Stack spacing={1.25}>
+      <Stack spacing={1.5}>
         {error && <StaleRefreshNotice onRetry={onRetry} />}
-        {rows.map((row) => (
-          <Paper
-            key={row.id}
-            variant="outlined"
-            onClick={onRowClick ? () => onRowClick(row) : undefined}
-            sx={{
-              p: 1.5,
-              borderRadius: 2,
-              cursor: onRowClick ? 'pointer' : 'default',
-              transition: 'border-color 120ms ease, background-color 120ms ease',
-              '&:active': onRowClick ? { bgcolor: 'action.hover' } : undefined,
-            }}
-          >
-            <Stack direction="row" spacing={0.5} alignItems="flex-start">
+        <Paper variant="outlined" sx={{ borderRadius: '16px', overflow: 'hidden' }}>
+          {rows.map((row, idx) => (
+            <Box
+              key={row.id}
+              onClick={onRowClick ? () => onRowClick(row) : undefined}
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 1,
+                borderBottom: idx < rows.length - 1 ? '1px solid' : 'none',
+                borderColor: 'divider',
+                cursor: onRowClick ? 'pointer' : 'default',
+                '&:active': onRowClick ? { bgcolor: 'action.hover' } : undefined,
+              }}
+            >
               {checkboxSelection && (
-                <Checkbox
-                  checked={selected.has(String(row.id))}
-                  onChange={(e) => toggleSelection(row.id, e.target.checked)}
-                  onClick={(e) => e.stopPropagation()}
-                  size="small"
-                  sx={{ mt: -0.5, ml: -0.75 }}
-                  inputProps={{ 'aria-label': 'Select row' }}
-                />
+                <Box sx={{ pl: 1, display: 'flex', alignItems: 'center' }}>
+                  <Checkbox
+                    checked={selected.has(String(row.id))}
+                    onChange={(e) => toggleSelection(row.id, e.target.checked)}
+                    onClick={(e) => e.stopPropagation()}
+                    inputProps={{ 'aria-label': 'Select item' }}
+                    sx={{ minWidth: 44, minHeight: 44 }}
+                  />
+                </Box>
               )}
-              <Box sx={{ flex: 1, minWidth: 0 }}>{renderMobileCard ? renderMobileCard(row) : <RowSummary row={row} columns={columns} />}</Box>
-            </Stack>
-          </Paper>
-        ))}
+              <Box sx={{ flex: 1, minWidth: 0 }}>
+                {renderMobileCard ? (
+                  renderMobileCard(row)
+                ) : (
+                  <Box sx={{ px: 2, py: 1.5 }}>
+                    <RowSummary row={row} columns={columns} />
+                  </Box>
+                )}
+              </Box>
+            </Box>
+          ))}
+        </Paper>
         {totalPages > 1 && (
-          <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" sx={{ pt: 0.5 }}>
+          <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
             <Button
               variant="outlined"
               size="small"
@@ -122,7 +133,7 @@ export default function ResponsiveDataGrid<T extends { id: number }>({
               Previous
             </Button>
             <Typography variant="caption" color="text.secondary">
-              Page {paginationModel.page + 1} of {totalPages} · {rowCount} items
+              {paginationModel.page + 1} / {totalPages} ({rowCount})
             </Typography>
             <Button
               variant="outlined"
@@ -142,12 +153,13 @@ export default function ResponsiveDataGrid<T extends { id: number }>({
   return (
     <Stack spacing={1.5}>
       {error && <StaleRefreshNotice onRetry={onRetry} />}
-      <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden' }}>
+      <Paper variant="outlined" sx={{ borderRadius: '16px', overflow: 'hidden' }}>
         <Box sx={{ height: gridHeight, width: '100%' }}>
           <DataGrid
             rows={rows}
             columns={columns}
             rowCount={rowCount}
+            density="compact"
             loading={loading}
             paginationMode="server"
             sortingMode="server"
@@ -168,8 +180,13 @@ export default function ResponsiveDataGrid<T extends { id: number }>({
             getRowId={(row) => row.id}
             sx={{
               border: 'none',
-              '& .MuiDataGrid-columnHeaders': { bgcolor: 'background.default', borderBottom: '1px solid', borderColor: 'divider' },
+              fontSize: '0.875rem',
+              '& .MuiDataGrid-cell': { fontSize: '0.875rem', py: 0.5 },
+              '& .MuiDataGrid-columnHeaderTitle': { fontSize: '0.75rem', fontWeight: 600 },
+              '& .MuiDataGrid-columnHeaders': { bgcolor: 'var(--wx-surface-subtle)', borderBottom: '1px solid', borderColor: 'divider' },
+              '& .MuiDataGrid-row': { cursor: onRowClick ? 'pointer' : 'default' },
               '& .MuiDataGrid-row:hover': { bgcolor: 'action.hover' },
+              '& .MuiTablePagination-root': { fontSize: '0.75rem' },
             }}
             slotProps={{
               loadingOverlay: { variant: 'linear-progress' },
@@ -183,18 +200,18 @@ export default function ResponsiveDataGrid<T extends { id: number }>({
 
 function RowSummary({ row, columns }: { row: object; columns: GridColDef[] }) {
   const record = row as Record<string, unknown>;
+  const first = columns[0];
+  const second = columns[1];
   return (
-    <Stack spacing={0.5}>
-      {columns.slice(0, 5).map((col) => (
-        <Stack key={String(col.field)} direction="row" justifyContent="space-between" spacing={1.5}>
-          <Box component="span" sx={{ color: 'text.secondary', fontSize: '0.8125rem' }}>
-            {col.headerName}
-          </Box>
-          <Box component="span" sx={{ fontWeight: 500, textAlign: 'right', fontSize: '0.8125rem', overflowWrap: 'anywhere' }}>
-            {String(record[col.field] ?? '—')}
-          </Box>
-        </Stack>
-      ))}
+    <Stack spacing={0.25}>
+      <Typography variant="subtitle2" noWrap>
+        {String(record[first?.field ?? 'id'] ?? '—')}
+      </Typography>
+      {second && (
+        <Typography variant="body2" color="text.secondary" noWrap>
+          {String(record[second.field] ?? '—')}
+        </Typography>
+      )}
     </Stack>
   );
 }

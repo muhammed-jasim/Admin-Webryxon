@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Box,
   Button,
   Chip,
+  IconButton,
+  InputAdornment,
+  ListItemIcon,
+  ListItemText,
+  Menu,
   MenuItem,
   Paper,
   Stack,
@@ -10,29 +14,29 @@ import {
   Typography,
 } from '@mui/material';
 import DownloadOutlinedIcon from '@mui/icons-material/DownloadOutlined';
-import PeopleOutlinedIcon from '@mui/icons-material/PeopleOutlined';
+import MoreVertOutlinedIcon from '@mui/icons-material/MoreVertOutlined';
 import SearchOutlinedIcon from '@mui/icons-material/SearchOutlined';
+import SyncOutlinedIcon from '@mui/icons-material/SyncOutlined';
 import { type GridColDef, type GridPaginationModel, type GridSortModel } from '@mui/x-data-grid';
 import { useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import type { AppDispatch, RootState } from '../../app/store';
-import api, { extractErrorMessage } from '../../services/api';
 import { showSnackbar } from '../../app/uiSlice';
+import api, { extractErrorMessage } from '../../services/api';
+import { useTopBar } from '../../components/layout/TopBarContext';
+import { EnvTag, ListRow, StatusBadge } from '../../components/ui';
 import { useConfirm } from '../../components/common/ConfirmDialog';
-import PageHeader from '../../components/common/PageHeader';
-import StatusChip from '../../components/common/StatusChip';
 import ResponsiveDataGrid from '../../components/common/ResponsiveDataGrid';
 import { formatDate } from '../../utils/format';
-import type { Paginated, Plan, Tenant } from '../../types/api';
+import { expiryDateOf, getExpiryKind } from '../../utils/expiry';
+import { getShortEnvLabel } from '../../utils/products';
+import type { Paginated, Plan, Product, Subscription, Tenant } from '../../types/api';
 
-const STATUS_OPTIONS = [
-  { value: '', label: 'All statuses' },
-  { value: 'trial', label: 'Trial' },
+const EXPIRY_OPTIONS = [
+  { value: '', label: 'All' },
   { value: 'active', label: 'Active' },
-  { value: 'trial_expired', label: 'Trial expired' },
-  { value: 'suspended', label: 'Suspended' },
+  { value: 'expiring', label: 'Expiring' },
   { value: 'expired', label: 'Expired' },
-  { value: 'cancelled', label: 'Cancelled' },
 ];
 
 export default function UsersPage() {
@@ -44,18 +48,21 @@ export default function UsersPage() {
   const canManage = user?.role === 'super_admin' || user?.role === 'admin';
 
   const [rows, setRows] = useState<Tenant[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
   const [rowCount, setRowCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('');
+  const [expiry, setExpiry] = useState('');
   const [planCode, setPlanCode] = useState('');
   const [plans, setPlans] = useState<Plan[]>([]);
   const [paginationModel, setPaginationModel] = useState<GridPaginationModel>({ page: 0, pageSize: 25 });
   const [sortModel, setSortModel] = useState<GridSortModel>([{ field: 'external_created_at', sort: 'desc' }]);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const debounceRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -66,20 +73,25 @@ export default function UsersPage() {
     };
   }, [searchInput]);
 
-  // Reset paging when filters/product change.
   useEffect(() => {
     setPaginationModel((prev) => (prev.page === 0 ? prev : { ...prev, page: 0 }));
     setSelectedIds([]);
-  }, [search, status, planCode, productSlug]);
+  }, [search, expiry, planCode, productSlug]);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const res = await api.get<Paginated<Plan>>('/plans/', {
-          params: { page_size: 100, ...(productSlug !== 'all' ? { product: productSlug } : {}) },
-        });
-        if (!cancelled) setPlans(res.data.results ?? []);
+        const [plansRes, prodsRes] = await Promise.all([
+          api.get<Paginated<Plan>>('/plans/', {
+            params: { page_size: 100, ...(productSlug !== 'all' ? { product: productSlug } : {}) },
+          }),
+          api.get<Paginated<Product>>('/products/', { params: { page_size: 100 } }),
+        ]);
+        if (!cancelled) {
+          setPlans(plansRes.data.results ?? []);
+          setProducts(prodsRes.data.results ?? []);
+        }
       } catch {
         if (!cancelled) setPlans([]);
       }
@@ -99,10 +111,10 @@ export default function UsersPage() {
     () => ({
       ...(productSlug !== 'all' ? { product: productSlug } : {}),
       ...(search ? { search } : {}),
-      ...(status ? { status } : {}),
+      ...(expiry ? { expiry } : {}),
       ...(planCode ? { plan: planCode } : {}),
     }),
-    [productSlug, search, status, planCode]
+    [productSlug, search, expiry, planCode]
   );
 
   const load = useCallback(async () => {
@@ -120,7 +132,7 @@ export default function UsersPage() {
       setRows(res.data.results ?? []);
       setRowCount(res.data.count ?? 0);
     } catch (err) {
-      setError(extractErrorMessage(err, 'Could not load users.'));
+      setError(extractErrorMessage(err, 'Could not load companies.'));
     } finally {
       setLoading(false);
     }
@@ -129,6 +141,67 @@ export default function UsersPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const handleSync = useCallback(async () => {
+    setSyncing(true);
+    try {
+      const slugs =
+        productSlug !== 'all'
+          ? [productSlug]
+          : products.filter((p) => p.status === 'active').map((p) => p.slug);
+      if (!slugs.length) {
+        dispatch(showSnackbar({ message: 'No active server to sync.', severity: 'warning' }));
+        return;
+      }
+      let tenants = 0;
+      for (const slug of slugs) {
+        const res = await api.post(`/products/${slug}/sync/`, {});
+        tenants += (res.data as { sync?: { tenants_upserted?: number } }).sync?.tenants_upserted ?? 0;
+      }
+      dispatch(showSnackbar({ message: `Synced ${tenants} company(s).`, severity: 'success' }));
+      await load();
+    } catch (err) {
+      dispatch(showSnackbar({ message: extractErrorMessage(err, 'Sync failed.'), severity: 'error' }));
+    } finally {
+      setSyncing(false);
+    }
+  }, [productSlug, products, dispatch, load]);
+
+  const handleExport = useCallback(async () => {
+    try {
+      const res = await api.get('/tenants/export/', { params: filterParams, responseType: 'blob' });
+      const url = URL.createObjectURL(res.data as Blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'webryxon-tenants.csv';
+      link.click();
+      URL.revokeObjectURL(url);
+      dispatch(showSnackbar({ message: 'CSV downloaded.', severity: 'success' }));
+    } catch (err) {
+      dispatch(showSnackbar({ message: extractErrorMessage(err, 'Export failed.'), severity: 'error' }));
+    }
+  }, [filterParams, dispatch]);
+
+  const topRightAction = useMemo(
+    () => (
+      <IconButton aria-label="Companies menu" onClick={(e) => setMenuAnchor(e.currentTarget)}>
+        <MoreVertOutlinedIcon />
+      </IconButton>
+    ),
+    []
+  );
+
+  useTopBar({
+    title: 'Companies',
+    subtitle: `${rowCount} total`,
+    rightAction: topRightAction,
+  });
+
+  const serverBySlug = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const p of products) map.set(p.slug, p);
+    return map;
+  }, [products]);
 
   const columns = useMemo<GridColDef<Tenant>[]>(
     () => [
@@ -144,7 +217,7 @@ export default function UsersPage() {
           </Stack>
         ),
       },
-      { field: 'product_name', headerName: 'Product', minWidth: 130 },
+      { field: 'product_name', headerName: 'Server', minWidth: 140 },
       {
         field: 'plan',
         headerName: 'Plan',
@@ -152,22 +225,26 @@ export default function UsersPage() {
         sortable: false,
         valueGetter: (_v, row) => row.subscription?.plan?.name || row.subscription?.plan_code || '—',
         renderCell: (params) => (
-          <Chip label={params.row.subscription?.plan?.name || params.row.subscription?.plan_code || 'No plan'} size="small" variant="outlined" />
+          <Chip
+            size="small"
+            variant="outlined"
+            label={params.row.subscription?.plan?.name || params.row.subscription?.plan_code || 'No plan'}
+          />
         ),
       },
       {
-        field: 'status',
-        headerName: 'Status',
-        minWidth: 120,
+        field: 'expiry',
+        headerName: 'Expiry',
+        minWidth: 150,
         sortable: false,
-        renderCell: (params) => <StatusChip status={params.row.subscription?.status} />,
-      },
-      {
-        field: 'usage',
-        headerName: 'Users / Products',
-        minWidth: 140,
-        sortable: false,
-        valueGetter: (_v, row) => `${row.usage_summary?.users_used ?? 0} / ${row.usage_summary?.products_used ?? 0}`,
+        renderCell: (params) => (
+          <Stack spacing={0.25} sx={{ py: 0.5 }}>
+            <ExpiryBadge sub={params.row.subscription} />
+            <Typography variant="caption" color="text.secondary" noWrap>
+              {daysLeftLabel(params.row.subscription) || formatDate(expiryDateOf(params.row.subscription))}
+            </Typography>
+          </Stack>
+        ),
       },
       {
         field: 'external_created_at',
@@ -175,24 +252,25 @@ export default function UsersPage() {
         minWidth: 130,
         valueGetter: (_v, row) => formatDate(row.external_created_at || row.created_at),
       },
-      {
-        field: 'is_onboarded',
-        headerName: 'Onboarded',
-        minWidth: 110,
-        renderCell: (params) => <Chip label={params.row.is_onboarded ? 'Yes' : 'No'} size="small" color={params.row.is_onboarded ? 'success' : 'default'} variant="outlined" />,
-      },
     ],
     []
   );
 
   const handleBulk = async (action: 'suspend' | 'reactivate') => {
     if (!selectedIds.length) return;
+    const scopeNames = Array.from(
+      new Set(rows.filter((r) => selectedIds.includes(r.id)).map((r) => r.product_name))
+    ).join(', ');
     const ok = await confirm({
-      title: action === 'suspend' ? `Suspend ${selectedIds.length} account(s)?` : `Reactivate ${selectedIds.length} account(s)?`,
+      title:
+        action === 'suspend'
+          ? `Suspend ${selectedIds.length} company(s)?`
+          : `Reactivate ${selectedIds.length} company(s)?`,
+      scope: scopeNames || 'Selected companies',
       message:
         action === 'suspend'
-          ? 'Each account will be suspended in the product (ERP) immediately. Tenants keep their data and can be reactivated.'
-          : 'Each account will be reactivated in the product (ERP).',
+          ? 'Each selected company will be suspended immediately in its product server.'
+          : 'Each selected company will be reactivated in its product server.',
       confirmLabel: action === 'suspend' ? 'Suspend' : 'Reactivate',
       destructive: action === 'suspend',
     });
@@ -202,10 +280,12 @@ export default function UsersPage() {
       const res = await api.post('/tenants/bulk/', { ids: selectedIds, action, params: {} });
       const results = (res.data as { results?: Array<{ ok: boolean }> }).results ?? [];
       const failed = results.filter((r) => !r.ok).length;
-      dispatch(showSnackbar({
-        message: failed ? `Done with ${failed} failure(s) — see product details.` : `${results.length} account(s) updated.`,
-        severity: failed ? 'warning' : 'success',
-      }));
+      dispatch(
+        showSnackbar({
+          message: failed ? `Done with ${failed} failure(s).` : `${results.length} company(s) updated.`,
+          severity: failed ? 'warning' : 'success',
+        })
+      );
       setSelectedIds([]);
       await load();
     } catch (err) {
@@ -215,33 +295,8 @@ export default function UsersPage() {
     }
   };
 
-  const handleExport = async () => {
-    try {
-      const res = await api.get('/tenants/export/', { params: filterParams, responseType: 'blob' });
-      const url = URL.createObjectURL(res.data as Blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'webryxon-tenants.csv';
-      link.click();
-      URL.revokeObjectURL(url);
-      dispatch(showSnackbar({ message: 'CSV export downloaded.', severity: 'success' }));
-    } catch (err) {
-      dispatch(showSnackbar({ message: extractErrorMessage(err, 'Export failed.'), severity: 'error' }));
-    }
-  };
-
   return (
-    <Stack spacing={2.5}>
-      <PageHeader
-        title="Users"
-        subtitle="Companies/tenants across your products (ERP first). Mirrored from each product — sync from Products to refresh."
-        actions={
-          <Button variant="outlined" startIcon={<DownloadOutlinedIcon fontSize="small" />} onClick={() => void handleExport()} disabled={rowCount === 0}>
-            Export CSV
-          </Button>
-        }
-      />
-
+    <Stack spacing={2}>
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5}>
         <TextField
           placeholder="Search company, owner, email…"
@@ -249,24 +304,38 @@ export default function UsersPage() {
           onChange={(e) => setSearchInput(e.target.value)}
           slotProps={{
             input: {
-              startAdornment: <SearchOutlinedIcon fontSize="small" color="action" sx={{ mr: 1 }} />,
+              startAdornment: (
+                <InputAdornment position="start">
+                  <SearchOutlinedIcon fontSize="small" color="action" />
+                </InputAdornment>
+              ),
             },
           }}
           sx={{ flex: 1 }}
         />
-        <Stack direction="row" spacing={1.5} sx={{ flex: { md: '0 1 360px' } }}>
-          <TextField select label="Status" value={status} onChange={(e) => setStatus(e.target.value)} sx={{ flex: 1, minWidth: 0 }}>
-            {STATUS_OPTIONS.map((opt) => (
-              <MenuItem key={opt.value} value={opt.value}>{opt.label}</MenuItem>
-            ))}
-          </TextField>
-          <TextField select label="Plan" value={planCode} onChange={(e) => setPlanCode(e.target.value)} sx={{ flex: 1, minWidth: 0 }}>
-            <MenuItem value="">All plans</MenuItem>
-            {plans.map((plan) => (
-              <MenuItem key={plan.id} value={plan.code}>{plan.name}</MenuItem>
-            ))}
-          </TextField>
-        </Stack>
+        <TextField select label="Plan" value={planCode} onChange={(e) => setPlanCode(e.target.value)} sx={{ flex: { md: '0 1 240px' } }}>
+          <MenuItem value="">All plans</MenuItem>
+          {plans.map((plan) => (
+            <MenuItem key={plan.id} value={plan.code}>{plan.name}</MenuItem>
+          ))}
+        </TextField>
+      </Stack>
+
+      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap role="tablist" aria-label="Filter by expiry">
+        {EXPIRY_OPTIONS.map((opt) => {
+          const selected = expiry === opt.value;
+          return (
+            <Chip
+              key={opt.value || 'all'}
+              label={opt.label}
+              clickable
+              onClick={() => setExpiry(opt.value)}
+              color={selected ? 'primary' : 'default'}
+              variant={selected ? 'filled' : 'outlined'}
+              sx={{ minHeight: { xs: 36, sm: 28 }, fontSize: '0.8125rem' }}
+            />
+          );
+        })}
       </Stack>
 
       {canManage && selectedIds.length > 0 && (
@@ -274,25 +343,25 @@ export default function UsersPage() {
           variant="outlined"
           sx={{
             p: 1.5,
-            borderRadius: 3,
+            borderRadius: '14px',
             bgcolor: 'primary.main',
             color: 'primary.contrastText',
             position: 'sticky',
-            top: 'calc(60px + var(--safe-area-top))',
+            top: 'calc(64px + var(--safe-area-top))',
             zIndex: 5,
           }}
         >
-          <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Typography variant="body2" fontWeight={600} sx={{ color: 'inherit' }}>
+          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+            <Typography variant="body2" fontWeight={600} sx={{ color: 'inherit', mr: 'auto' }}>
               {selectedIds.length} selected
             </Typography>
             <Button size="small" variant="contained" color="inherit" sx={{ color: 'error.main' }} disabled={bulkBusy} onClick={() => void handleBulk('suspend')}>
               Suspend
             </Button>
-            <Button size="small" variant="outlined" sx={{ color: '#ffffff', borderColor: 'rgba(255,255,255,0.6)' }} disabled={bulkBusy} onClick={() => void handleBulk('reactivate')}>
+            <Button size="small" variant="outlined" sx={{ color: '#fff', borderColor: 'rgba(255,255,255,0.6)' }} disabled={bulkBusy} onClick={() => void handleBulk('reactivate')}>
               Reactivate
             </Button>
-            <Button size="small" sx={{ color: '#ffffff' }} disabled={bulkBusy} onClick={() => setSelectedIds([])}>
+            <Button size="small" sx={{ color: '#fff' }} disabled={bulkBusy} onClick={() => setSelectedIds([])}>
               Clear
             </Button>
           </Stack>
@@ -315,34 +384,77 @@ export default function UsersPage() {
         selectedIds={selectedIds}
         onSelectionChange={setSelectedIds}
         emptyTitle="No companies yet"
-        emptyDescription="Sync the ERP product (Products → Sync now) and its companies will appear here."
-        emptyAction={
-          <Button variant="contained" size="small" onClick={() => navigate('/products')}>
-            Open Products
-          </Button>
-        }
-        renderMobileCard={(row) => (
-          <Stack spacing={0.75}>
-            <Stack direction="row" spacing={1} alignItems="flex-start" justifyContent="space-between">
-              <Stack spacing={0.25} sx={{ minWidth: 0 }}>
-                <Typography variant="subtitle2" noWrap>{row.name}</Typography>
-                <Typography variant="caption" color="text.secondary" noWrap>{row.owner_email || row.owner_name || '—'}</Typography>
-              </Stack>
-              <Box sx={{ flexShrink: 0, ml: 0.5 }}>
-                <StatusChip status={row.subscription?.status} />
-              </Box>
-            </Stack>
-            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-              <Chip label={row.subscription?.plan?.name || row.subscription?.plan_code || 'No plan'} size="small" variant="outlined" />
-              <Chip label={row.product_name} size="small" variant="outlined" />
-              <Chip icon={<PeopleOutlinedIcon fontSize="small" />} label={`${row.usage_summary?.users_used ?? 0} users`} size="small" variant="outlined" />
-            </Stack>
-            <Typography variant="caption" color="text.secondary">
-              Signed up {formatDate(row.external_created_at || row.created_at)} · #{row.external_id}
-            </Typography>
-          </Stack>
-        )}
+        emptyDescription="Sync a product server to pull companies."
+        renderMobileCard={(row) => {
+          const srv = serverBySlug.get(row.product_slug);
+          const planName = row.subscription?.plan?.name || row.subscription?.plan_code || 'No plan';
+          const expiryNote = daysLeftLabel(row.subscription) || (expiryDateOf(row.subscription) ? formatDate(expiryDateOf(row.subscription)) : '');
+          return (
+            <ListRow
+              title={row.name}
+              subtitle={`${row.owner_email || row.owner_name || '—'} · ${planName}${expiryNote ? ` · ${expiryNote}` : ''}`}
+              tag={
+                srv ? (
+                  <EnvTag label={getShortEnvLabel(srv.environment, srv.base_url)} environment={srv.environment} />
+                ) : undefined
+              }
+              badge={<ExpiryBadge sub={row.subscription} />}
+              showChevron
+              divider={false}
+            />
+          );
+        }}
       />
+
+      <Menu
+        anchorEl={menuAnchor}
+        open={Boolean(menuAnchor)}
+        onClose={() => setMenuAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+      >
+        {canManage && (
+          <MenuItem
+            disabled={syncing}
+            onClick={() => {
+              setMenuAnchor(null);
+              void handleSync();
+            }}
+          >
+            <ListItemIcon><SyncOutlinedIcon fontSize="small" /></ListItemIcon>
+            <ListItemText>{syncing ? 'Syncing…' : 'Sync from ERP'}</ListItemText>
+          </MenuItem>
+        )}
+        <MenuItem
+          disabled={rowCount === 0}
+          onClick={() => {
+            setMenuAnchor(null);
+            void handleExport();
+          }}
+        >
+          <ListItemIcon><DownloadOutlinedIcon fontSize="small" /></ListItemIcon>
+          <ListItemText>Export CSV</ListItemText>
+        </MenuItem>
+      </Menu>
     </Stack>
   );
+}
+
+/** Plan expiry badge: amber Trial, green Active, amber Expiring soon (<=7 days), red Expired. */
+export function ExpiryBadge({ sub }: { sub: Subscription | null | undefined }) {
+  if (!sub) return <StatusBadge tone="neutral" label="No plan" />;
+  const kind = getExpiryKind(sub);
+  if (kind === 'expired') return <StatusBadge tone="red" label="Expired" />;
+  if (sub.status === 'trial') return <StatusBadge tone="amber" label="Trial" />;
+  if (kind === 'expiring') return <StatusBadge tone="amber" label="Expiring soon" />;
+  return <StatusBadge tone="green" label="Active" />;
+}
+
+/** "12 days left" / "Expires today" / "Expired 3 days ago" from days_to_expiry. */
+export function daysLeftLabel(sub: Subscription | null | undefined): string {
+  const d = sub?.days_to_expiry;
+  if (d === null || d === undefined) return '';
+  if (d < 0) return `Expired ${Math.abs(d)} day${Math.abs(d) === 1 ? '' : 's'} ago`;
+  if (d === 0) return 'Expires today';
+  return `${d} day${d === 1 ? '' : 's'} left`;
 }

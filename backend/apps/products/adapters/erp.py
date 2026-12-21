@@ -5,6 +5,7 @@ ERP auth (existing, `apps/business/views_platform.py` in the ERP repo):
 Cold starts on Render's free tier can take ~50s, so the default timeout is 60s
 and one retry is made on connection errors.
 """
+import json
 import os
 
 import requests
@@ -32,6 +33,9 @@ class ERPAdapter(BaseProductAdapter):
                 "Product base URL is not configured. Edit the product and set its API base URL.",
                 status_code=400,
             )
+        # Serialize dates/decimals safely (views pass DRF-validated date objects,
+        # e.g. renewal_date from change-plan) instead of crashing in requests.
+        body = json.dumps(json_data, default=str) if json_data is not None else None
         last_error = None
         for attempt in range(2):
             try:
@@ -39,7 +43,8 @@ class ERPAdapter(BaseProductAdapter):
                     method,
                     self._url(path),
                     params=params,
-                    json=json_data,
+                    data=body,
+                    headers={"Content-Type": "application/json"} if body is not None else None,
                     timeout=self.timeout,
                 )
                 break
@@ -110,10 +115,6 @@ class ERPAdapter(BaseProductAdapter):
     def get_account(self, external_id):
         return self._request("GET", f"accounts/{external_id}/")
 
-    def list_plan_requests(self, **filters):
-        params = {k: v for k, v in filters.items() if v not in (None, "")}
-        return self._request("GET", "plan-requests/", params=params)
-
     # -- writes ------------------------------------------------------------ #
     def _account_action(self, external_id, action, payload=None):
         return self._request("POST", f"accounts/{external_id}/{action}/", json_data=payload or {})
@@ -133,8 +134,29 @@ class ERPAdapter(BaseProductAdapter):
     def reactivate_account(self, external_id, **payload):
         return self._account_action(external_id, "reactivate", payload)
 
-    def change_industry(self, external_id, **payload):
-        return self._account_action(external_id, "change-industry", payload)
+    # -- god-mode detail / updates ------------------------------------------- #
+    def update_account(self, external_id, **payload):
+        """PATCH company profile + owner fields; returns full account detail."""
+        return self._request("PATCH", f"accounts/{external_id}/", json_data=payload)
 
-    def mark_plan_request_handled(self, external_id, **payload):
-        return self._request("POST", f"plan-requests/{external_id}/mark-handled/", json_data=payload or {})
+    def list_account_users(self, external_id, **filters):
+        params = {k: v for k, v in filters.items() if v not in (None, "")}
+        return self._request("GET", f"accounts/{external_id}/users/", params=params)
+
+    def set_account_user_active(self, external_id, user_external_id, **payload):
+        return self._request(
+            "POST",
+            f"accounts/{external_id}/users/{user_external_id}/set-active/",
+            json_data=payload,
+        )
+
+    def reset_account_user_password(self, external_id, user_external_id, **payload):
+        return self._request(
+            "POST",
+            f"accounts/{external_id}/users/{user_external_id}/reset-password/",
+            json_data=payload,
+        )
+
+    def update_plan(self, external_id, **payload):
+        """PATCH one plan definition in ERP; returns the updated plan payload."""
+        return self._request("PATCH", f"plans/{external_id}/", json_data=payload)

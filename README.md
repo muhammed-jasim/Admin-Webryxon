@@ -23,7 +23,7 @@ Full architecture (folder structure, data models, API design, build order):
 | 1 | Auth: `AdminUser`, `seed_admin`, login + lockout, cookie JWT refresh/logout, invites, password reset/change, audit of logins | ✅ done |
 | 2 | 2FA: TOTP QR setup/confirm, backup codes, mandatory-2FA policy path, self disable/regenerate *(Super-Admin reset of others lands with Admin Team step)* | ✅ done |
 | 3 | Products registry + ERP adapter + `sync_products`; Users (ERP tenants) mirror, bulk, CSV; design overhaul (split login brand panel, sidebar sections/user card, DataGrid + Charts dashboard) | ✅ done — ERP product seeded (`python manage.py seed_erp_product`); set the ERP `PLATFORM_ADMIN_API_KEY` on both services, then **Sync now** |
-| 4 | Plans (per product) + Subscriptions lifecycle | ⏳ |
+| 4 | Plans (per product) + Subscriptions lifecycle; **God mode**: full company detail on click (plan prices/limits vs usage, features, trial/renewal countdowns, every ERP user), Edit-company write-through, per-user activate/deactivate + password reset, plan Push-to-ERP, ERP platform Phase-1b endpoints (`PATCH accounts`, `users/`, `set-active`, `reset-password`, `PATCH plans`) | ✅ done — no dummy data: mirrors come only from ERP sync; Users page has **Sync from ERP**, detail has **Refresh from ERP** (Super Admin = full control, Admin = manage, Support = read-only) |
 | 5 | Payments (manual ledger) + Dashboard metrics/charts | ⏳ |
 | 6 | Admin Team UI, Announcements, Settings, Audit viewer | ⏳ |
 | 7 | OpenAPI hardening + Render/Neon production deploy | ⏳ |

@@ -1,71 +1,57 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
-  Box,
   Button,
-  Card,
-  CardContent,
-  Chip,
-  CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  Grid,
+  IconButton,
+  ListItemIcon,
+  ListItemText,
+  Menu,
   MenuItem,
   Stack,
-  TextField,
   Typography,
-  useMediaQuery,
-  useTheme,
 } from '@mui/material';
 import AddOutlinedIcon from '@mui/icons-material/AddOutlined';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import FavoriteOutlinedIcon from '@mui/icons-material/FavoriteOutlined';
-import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
-import PeopleOutlinedIcon from '@mui/icons-material/PeopleOutlined';
-import SubscriptionsOutlinedIcon from '@mui/icons-material/SubscriptionsOutlined';
+import MoreVertOutlinedIcon from '@mui/icons-material/MoreVertOutlined';
+import OpenInNewOutlinedIcon from '@mui/icons-material/OpenInNewOutlined';
+import RefreshOutlinedIcon from '@mui/icons-material/RefreshOutlined';
 import SyncOutlinedIcon from '@mui/icons-material/SyncOutlined';
-import StorefrontOutlinedIcon from '@mui/icons-material/StorefrontOutlined';
 import { useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import type { AppDispatch, RootState } from '../../app/store';
-import api, { extractErrorMessage } from '../../services/api';
-import { showSnackbar } from '../../app/uiSlice';
+import { setProductEnv, showSnackbar } from '../../app/uiSlice';
 import { isSuperAdmin } from '../auth/authSlice';
-import PageHeader from '../../components/common/PageHeader';
-import StatusChip from '../../components/common/StatusChip';
+import api, { extractErrorMessage } from '../../services/api';
+import { useTopBar } from '../../components/layout/TopBarContext';
+import { AppCard, FabButton, ListRow, StatusBadge } from '../../components/ui';
 import { EmptyStateView, ErrorStateView, LoadingView } from '../../components/common/StateViews';
 import { formatRelative } from '../../utils/format';
+import { getEnvironmentLabel, groupProducts, hostOf } from '../../utils/products';
+import ServerFormSheet from './ServerFormSheet';
 import type { Paginated, Product } from '../../types/api';
 
-function slugify(value: string): string {
-  return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50);
-}
-
+/**
+ * Products screen:
+ * Groups environment servers under their Product family (e.g. Webryxon ERP > Production, Local).
+ * Each environment row stays minimal (name, host + sync time, status badge, overflow menu).
+ */
 export default function ProductsPage() {
-  const theme = useTheme();
-  const fullScreenDialog = useMediaQuery(theme.breakpoints.down('sm'));
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
   const user = useSelector((state: RootState) => state.auth.user);
   const canManage = user?.role === 'super_admin' || user?.role === 'admin';
   const canCreate = isSuperAdmin(user);
+
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busySlug, setBusySlug] = useState<string | null>(null);
-  const [createOpen, setCreateOpen] = useState(false);
 
-  // Create form
-  const [formName, setFormName] = useState('');
-  const [formSlug, setFormSlug] = useState('');
-  const [formSlugTouched, setFormSlugTouched] = useState(false);
-  const [formDescription, setFormDescription] = useState('');
-  const [formBaseUrl, setFormBaseUrl] = useState('');
-  const [formApiKey, setFormApiKey] = useState('');
-  const [formStatus, setFormStatus] = useState<'active' | 'inactive' | 'maintenance'>('active');
-  const [createError, setCreateError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
+  const [menuTarget, setMenuTarget] = useState<{ server: Product; groupKey: string } | null>(null);
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [editServer, setEditServer] = useState<Product | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -84,250 +70,249 @@ export default function ProductsPage() {
     void load();
   }, [load]);
 
-  const runAction = async (slug: string, action: 'sync' | 'health-check') => {
-    setBusySlug(slug);
+  const topRightAction = useMemo(
+    () => (
+      <IconButton aria-label="Refresh products" onClick={() => void load()} disabled={loading}>
+        <RefreshOutlinedIcon />
+      </IconButton>
+    ),
+    [load, loading]
+  );
+
+  useTopBar({
+    title: 'Products',
+    rightAction: topRightAction,
+  });
+
+  const groups = useMemo(() => groupProducts(products), [products]);
+
+  const runAction = async (server: Product, action: 'sync' | 'health-check') => {
+    setBusySlug(server.slug);
     try {
-      const res = await api.post(`/products/${slug}/${action}/`);
+      const res = await api.post(`/products/${server.slug}/${action}/`);
       if (action === 'sync') {
         const sync = (res.data as { sync?: { tenants_upserted?: number; plans_upserted?: number } }).sync;
-        dispatch(showSnackbar({
-          message: `Sync complete — ${sync?.tenants_upserted ?? 0} tenant(s), ${sync?.plans_upserted ?? 0} plan(s) updated.`,
-          severity: 'success',
-        }));
+        dispatch(
+          showSnackbar({
+            message: `Synced ${sync?.tenants_upserted ?? 0} companies and ${sync?.plans_upserted ?? 0} plans.`,
+            severity: 'success',
+          })
+        );
       } else {
         const healthy = (res.data as { healthy?: boolean }).healthy;
-        dispatch(showSnackbar({
-          message: healthy ? `${slug} health check passed.` : `${slug} health check reported a problem — see product details.`,
-          severity: healthy ? 'success' : 'warning',
-        }));
+        dispatch(
+          showSnackbar({
+            message: healthy ? `${server.name} is healthy.` : `${server.name} reported an issue.`,
+            severity: healthy ? 'success' : 'warning',
+          })
+        );
       }
       await load();
     } catch (err) {
-      dispatch(showSnackbar({ message: extractErrorMessage(err, `${action === 'sync' ? 'Sync' : 'Health check'} failed.`), severity: 'error' }));
+      dispatch(
+        showSnackbar({
+          message: extractErrorMessage(err, `${action === 'sync' ? 'Sync' : 'Health check'} failed.`),
+          severity: 'error',
+        })
+      );
     } finally {
       setBusySlug(null);
     }
   };
 
-  const handleCreate = async (event: FormEvent) => {
-    event.preventDefault();
-    setCreateError(null);
-    if (!formName.trim()) return setCreateError('Name is required.');
-    if (!formSlug.trim()) return setCreateError('Slug is required.');
-    setCreating(true);
-    try {
-      const res = await api.post<Product>('/products/', {
-        name: formName.trim(),
-        slug: formSlug.trim(),
-        description: formDescription.trim(),
-        base_url: formBaseUrl.trim(),
-        api_key: formApiKey.trim() || undefined,
-        status: formStatus,
-        adapter_key: 'erp',
-      });
-      dispatch(showSnackbar({ message: `Product ${res.data.slug} created.`, severity: 'success' }));
-      setCreateOpen(false);
-      setFormName(''); setFormSlug(''); setFormSlugTouched(false); setFormDescription('');
-      setFormBaseUrl(''); setFormApiKey(''); setFormStatus('active');
-      await load();
-      navigate(`/products/${res.data.slug}`);
-    } catch (err) {
-      setCreateError(extractErrorMessage(err, 'Could not create product.'));
-    } finally {
-      setCreating(false);
-    }
-  };
+  if (loading && products.length === 0) {
+    return <LoadingView rows={3} />;
+  }
+
+  if (error && products.length === 0) {
+    return <ErrorStateView message={error} onRetry={() => void load()} />;
+  }
 
   return (
     <Stack spacing={2.5}>
-      <PageHeader
-        title="Products"
-        subtitle="Every Webryxon product, its connection, health and sync state. ERP is integrated first."
-        actions={
-          <>
-            <Button variant="outlined" startIcon={<SyncOutlinedIcon fontSize="small" />} onClick={() => void load()} disabled={loading}>
-              Refresh
-            </Button>
-            {canCreate && (
-              <Button variant="contained" startIcon={<AddOutlinedIcon fontSize="small" />} onClick={() => setCreateOpen(true)}>
-                Add product
-              </Button>
-            )}
-          </>
-        }
-      />
-
-      {loading && products.length === 0 ? (
-        <LoadingView rows={3} />
-      ) : error && products.length === 0 ? (
-        <ErrorStateView message={error} onRetry={() => void load()} />
-      ) : products.length === 0 ? (
+      {groups.length === 0 ? (
         <EmptyStateView
-          title="No products registered"
-          description="Seed the ERP product with `python manage.py seed_erp_product`, or add it here as a Super Admin."
-          action={canCreate ? <Button variant="contained" onClick={() => setCreateOpen(true)}>Add Webryxon ERP</Button> : undefined}
+          title="No products yet"
+          description="Add a server to connect your first product environment."
+          action={
+            canCreate ? (
+              <Button
+                variant="contained"
+                onClick={() => {
+                  setEditServer(null);
+                  setFormOpen(true);
+                }}
+              >
+                Add server
+              </Button>
+            ) : undefined
+          }
         />
       ) : (
-        <Grid container spacing={2}>
-          {products.map((product) => (
-            <Grid item xs={12} lg={6} key={product.id}>
-              <Card sx={{ height: '100%' }}>
-                <CardContent>
-                  <Stack spacing={2}>
-                    <Stack direction="row" spacing={1.5} alignItems="flex-start">
-                      <Box
-                        sx={{
-                          width: 46,
-                          height: 46,
-                          borderRadius: 3,
-                          bgcolor: 'action.hover',
-                          border: '1px solid',
-                          borderColor: 'divider',
-                          color: 'primary.main',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          flexShrink: 0,
+        groups.map((group) => (
+          <Stack key={group.key} spacing={1}>
+            <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 0.5 }}>
+              <Stack spacing={0.25} sx={{ minWidth: 0 }}>
+                <Typography variant="h6" noWrap>
+                  {group.name}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {group.summaryText} · {group.totalTenants} companies
+                </Typography>
+              </Stack>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => navigate(`/products/group/${group.key}`)}
+              >
+                Open
+              </Button>
+            </Stack>
+
+            <AppCard padding={0}>
+              {group.servers.map((server, idx) => {
+                const envLabel = getEnvironmentLabel(server.environment, server.base_url);
+                const statusValue =
+                  server.status !== 'active' ? server.status : server.health_status;
+                const busy = busySlug === server.slug;
+
+                return (
+                  <ListRow
+                    key={server.id}
+                    title={envLabel}
+                    subtitle={`${hostOf(server.base_url)} · ${
+                      busy
+                        ? 'Updating…'
+                        : server.last_synced_at
+                          ? `Synced ${formatRelative(server.last_synced_at)}`
+                          : 'Not synced yet'
+                    }`}
+                    badge={<StatusBadge status={statusValue} withDot />}
+                    divider={idx < group.servers.length - 1}
+                    onClick={() => {
+                      dispatch(setProductEnv({ productKey: group.key, env: server.environment }));
+                      navigate(`/products/group/${group.key}`);
+                    }}
+                    trailingAction={
+                      <IconButton
+                        aria-label={`Actions for ${server.name}`}
+                        disabled={busy}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setMenuAnchor(e.currentTarget);
+                          setMenuTarget({ server, groupKey: group.key });
                         }}
                       >
-                        <StorefrontOutlinedIcon />
-                      </Box>
-                      <Stack spacing={0.75} sx={{ flex: 1, minWidth: 0 }}>
-                        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-                          <Typography variant="h6" noWrap sx={{ minWidth: 0 }}>
-                            {product.name}
-                          </Typography>
-                          <Chip label={product.slug} size="small" variant="outlined" sx={{ fontFamily: 'monospace' }} />
-                        </Stack>
-                        {product.description && (
-                          <Typography variant="body2" color="text.secondary" sx={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                            {product.description}
-                          </Typography>
-                        )}
-                        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                          <StatusChip status={product.status} />
-                          <StatusChip status={product.health_status} label={product.health_status === 'healthy' ? 'Healthy' : product.health_status} />
-                          {!product.has_api_key && <Chip label="API key missing" color="warning" size="small" variant="outlined" />}
-                        </Stack>
-                      </Stack>
-                    </Stack>
-
-                    <Stack spacing={0.75}>
-                      <DetailRow label="API base URL" value={product.base_url || 'Not configured'} mono />
-                      <DetailRow
-                        label="API key"
-                        value={product.has_api_key ? product.api_key_masked : 'Not set'}
-                        mono
-                      />
-                      <DetailRow label="Adapter" value={product.adapter_key} mono />
-                      <DetailRow label="Last synced" value={product.last_synced_at ? `${formatRelative(product.last_synced_at)} · ${new Date(product.last_synced_at).toLocaleString('en-IN')}` : 'Never'} />
-                    </Stack>
-
-                    <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap>
-                      <CountHint icon={<PeopleOutlinedIcon fontSize="small" />} label="Tenants" value={product.tenants_count} />
-                      <CountHint icon={<SubscriptionsOutlinedIcon fontSize="small" />} label="Active subs" value={product.active_subscriptions_count} />
-                      <CountHint icon={<LockOutlinedIcon fontSize="small" />} label="Plans" value={product.plans_count} />
-                    </Stack>
-
-                    {Object.keys(product.feature_flags ?? {}).length > 0 && (
-                      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                        {Object.entries(product.feature_flags).slice(0, 5).map(([key, enabled]) => (
-                          <Chip key={key} label={key} size="small" color={enabled ? 'primary' : 'default'} variant={enabled ? 'filled' : 'outlined'} />
-                        ))}
-                      </Stack>
-                    )}
-
-                    {/* Full-width stacked actions on phones (was: 2 buttons on
-                        row 1, "Health check" orphaned alone on row 2). */}
-                    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} flexWrap="wrap" useFlexGap>
-                      <Button variant="contained" size="small" onClick={() => navigate(`/products/${product.slug}`)} sx={{ width: { xs: '100%', sm: 'auto' } }}>
-                        View details
-                      </Button>
-                      {canManage && (
-                        <>
-                          <Button
-                            variant="outlined"
-                            size="small"
-                            startIcon={busySlug === product.slug ? <CircularProgress size={14} /> : <SyncOutlinedIcon fontSize="small" />}
-                            disabled={busySlug === product.slug}
-                            onClick={() => void runAction(product.slug, 'sync')}
-                            sx={{ width: { xs: '100%', sm: 'auto' } }}
-                          >
-                            Sync now
-                          </Button>
-                          <Button
-                            variant="outlined"
-                            size="small"
-                            startIcon={<FavoriteOutlinedIcon fontSize="small" />}
-                            disabled={busySlug === product.slug}
-                            onClick={() => void runAction(product.slug, 'health-check')}
-                            sx={{ width: { xs: '100%', sm: 'auto' } }}
-                          >
-                            Health check
-                          </Button>
-                        </>
-                      )}
-                    </Stack>
-                  </Stack>
-                </CardContent>
-              </Card>
-            </Grid>
-          ))}
-        </Grid>
+                        <MoreVertOutlinedIcon fontSize="small" />
+                      </IconButton>
+                    }
+                  />
+                );
+              })}
+            </AppCard>
+          </Stack>
+        ))
       )}
 
-      <Dialog open={createOpen} onClose={() => setCreateOpen(false)} maxWidth="sm" fullWidth fullScreen={fullScreenDialog}>
-        <form onSubmit={handleCreate} noValidate>
-          <DialogTitle>Add product</DialogTitle>
-          <DialogContent>
-            <Stack spacing={2} sx={{ pt: 0.5 }}>
-              {createError && <Alert severity="error">{createError}</Alert>}
-              <TextField label="Name" value={formName} onChange={(e) => { setFormName(e.target.value); if (!formSlugTouched) setFormSlug(slugify(e.target.value)); }} required autoFocus />
-              <TextField label="Slug (URL key)" value={formSlug} onChange={(e) => { setFormSlugTouched(true); setFormSlug(e.target.value); }} required helperText="Lowercase letters, numbers and dashes. Used in the top-bar switcher." />
-              <TextField label="Description" value={formDescription} onChange={(e) => setFormDescription(e.target.value)} multiline rows={2} />
-              <TextField label="API base URL" value={formBaseUrl} onChange={(e) => setFormBaseUrl(e.target.value)} placeholder="https://webryxon-erp.onrender.com/api/platform/v1" helperText="Platform API root for this product." />
-              <TextField label="API key (optional now)" type="password" value={formApiKey} onChange={(e) => setFormApiKey(e.target.value)} helperText="Stored encrypted. You can also paste it later from the product's Settings tab." />
-              <TextField select label="Status" value={formStatus} onChange={(e) => setFormStatus(e.target.value as typeof formStatus)}>
-                <MenuItem value="active">Active</MenuItem>
-                <MenuItem value="maintenance">Maintenance</MenuItem>
-                <MenuItem value="inactive">Inactive</MenuItem>
-              </TextField>
-            </Stack>
-          </DialogContent>
-          <DialogActions sx={{ px: 3, pb: 2 }}>
-            <Button onClick={() => setCreateOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="contained" disabled={creating}>
-              {creating ? 'Creating…' : 'Create product'}
-            </Button>
-          </DialogActions>
-        </form>
-      </Dialog>
-    </Stack>
-  );
-}
-
-function DetailRow({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
-  return (
-    <Stack direction={{ xs: mono ? 'column' : 'row', sm: 'row' }} spacing={{ xs: mono ? 0.15 : 1.5, sm: 1.5 }}>
-      <Typography variant="body2" color="text.secondary" sx={{ minWidth: { xs: mono ? 0 : 104, sm: 104 }, flexShrink: 0 }}>
-        {label}
-      </Typography>
-      <Typography
-        variant="body2"
-        sx={{ fontWeight: 500, minWidth: 0, overflowWrap: 'anywhere', fontFamily: mono ? 'monospace' : undefined, fontSize: mono ? '0.8125rem' : undefined }}
+      <Menu
+        anchorEl={menuAnchor}
+        open={Boolean(menuAnchor)}
+        onClose={() => setMenuAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
       >
-        {value}
-      </Typography>
-    </Stack>
-  );
-}
+        <MenuItem
+          onClick={() => {
+            if (!menuTarget) return;
+            const { server, groupKey } = menuTarget;
+            setMenuAnchor(null);
+            dispatch(setProductEnv({ productKey: groupKey, env: server.environment }));
+            navigate(`/products/group/${groupKey}`);
+          }}
+        >
+          <ListItemIcon>
+            <OpenInNewOutlinedIcon fontSize="small" />
+          </ListItemIcon>
+          <ListItemText>Open environment</ListItemText>
+        </MenuItem>
+        {canManage && (
+          <MenuItem
+            onClick={() => {
+              if (!menuTarget) return;
+              const target = menuTarget.server;
+              setMenuAnchor(null);
+              void runAction(target, 'sync');
+            }}
+          >
+            <ListItemIcon>
+              <SyncOutlinedIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>Sync now</ListItemText>
+          </MenuItem>
+        )}
+        {canManage && (
+          <MenuItem
+            onClick={() => {
+              if (!menuTarget) return;
+              const target = menuTarget.server;
+              setMenuAnchor(null);
+              void runAction(target, 'health-check');
+            }}
+          >
+            <ListItemIcon>
+              <FavoriteOutlinedIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>Health check</ListItemText>
+          </MenuItem>
+        )}
+        {canCreate && (
+          <MenuItem
+            onClick={() => {
+              if (!menuTarget) return;
+              const target = menuTarget.server;
+              setMenuAnchor(null);
+              setEditServer(target);
+              setFormOpen(true);
+            }}
+          >
+            <ListItemIcon>
+              <EditOutlinedIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText>Edit server</ListItemText>
+          </MenuItem>
+        )}
+        <MenuItem
+          onClick={() => {
+            if (!menuTarget) return;
+            const target = menuTarget.server;
+            setMenuAnchor(null);
+            navigate(`/products/${target.slug}`);
+          }}
+        >
+          <ListItemIcon>
+            <OpenInNewOutlinedIcon fontSize="small" />
+          </ListItemIcon>
+          <ListItemText>Server details</ListItemText>
+        </MenuItem>
+      </Menu>
 
-function CountHint({ icon, label, value }: { icon: React.ReactNode; label: string; value: number }) {
-  return (
-    <Stack direction="row" spacing={0.75} alignItems="center">
-      <Box sx={{ color: 'primary.main', display: 'flex' }}>{icon}</Box>
-      <Typography variant="body2" fontWeight={600}>{value}</Typography>
-      <Typography variant="body2" color="text.secondary">{label}</Typography>
+      {canCreate && (
+        <FabButton
+          icon={<AddOutlinedIcon />}
+          ariaLabel="Add server"
+          onClick={() => {
+            setEditServer(null);
+            setFormOpen(true);
+          }}
+        />
+      )}
+
+      <ServerFormSheet
+        open={formOpen}
+        onClose={() => setFormOpen(false)}
+        server={editServer}
+        onSaved={() => void load()}
+      />
     </Stack>
   );
 }

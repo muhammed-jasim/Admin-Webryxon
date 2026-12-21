@@ -5,6 +5,7 @@ export type SnackbarSeverity = 'success' | 'info' | 'warning' | 'error';
 
 const THEME_STORAGE_KEY = 'webryxon_admin_theme';
 const PRODUCT_STORAGE_KEY = 'webryxon_admin_product';
+const PRODUCT_ENV_MAP_KEY = 'webryxon_admin_product_envs';
 
 export function getStoredProductSlug(): string {
   try {
@@ -21,7 +22,20 @@ function getStoredTheme(): ThemePreference {
   } catch {
     // ignore storage errors
   }
-  return 'dark';
+  return 'system';
+}
+
+function getStoredProductEnvs(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(PRODUCT_ENV_MAP_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed as Record<string, string>;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {};
 }
 
 interface SnackbarState {
@@ -34,8 +48,10 @@ interface SnackbarState {
 interface UiState {
   themeMode: ThemePreference;
   sidebarCollapsed: boolean;
-  /** Active product filter: 'all' or a product slug (top-bar switcher). */
+  /** Active product filter: 'all' or a server slug. */
   productSlug: string;
+  /** Persisted selected environment per product group key ('all' | 'production' | 'test' | ...). */
+  selectedEnvByProduct: Record<string, string>;
   snackbar: SnackbarState;
 }
 
@@ -43,6 +59,7 @@ const initialState: UiState = {
   themeMode: getStoredTheme(),
   sidebarCollapsed: false,
   productSlug: getStoredProductSlug(),
+  selectedEnvByProduct: getStoredProductEnvs(),
   snackbar: { open: false, message: '', severity: 'info', snackKey: 0 },
 };
 
@@ -69,6 +86,14 @@ const uiSlice = createSlice({
         // ignore storage errors
       }
     },
+    setProductEnv(state, action: PayloadAction<{ productKey: string; env: string }>) {
+      state.selectedEnvByProduct[action.payload.productKey] = action.payload.env;
+      try {
+        localStorage.setItem(PRODUCT_ENV_MAP_KEY, JSON.stringify(state.selectedEnvByProduct));
+      } catch {
+        // ignore storage errors
+      }
+    },
     showSnackbar(
       state,
       action: PayloadAction<{ message: string; severity?: SnackbarSeverity }>
@@ -86,6 +111,12 @@ const uiSlice = createSlice({
   },
 });
 
-export const { setThemeMode, toggleSidebarCollapsed, setProductSlug, showSnackbar, hideSnackbar } =
-  uiSlice.actions;
+export const {
+  setThemeMode,
+  toggleSidebarCollapsed,
+  setProductSlug,
+  setProductEnv,
+  showSnackbar,
+  hideSnackbar,
+} = uiSlice.actions;
 export default uiSlice.reducer;

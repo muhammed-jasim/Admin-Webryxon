@@ -11,16 +11,16 @@ export default function NotificationStack() {
     <Snackbar
       key={snackbar.snackKey}
       open={snackbar.open}
-      autoHideDuration={4500}
+      autoHideDuration={4000}
       onClose={() => dispatch(hideSnackbar())}
       anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-      sx={{ bottom: { xs: 'calc(92px + var(--safe-area-bottom))', md: 24 } }}
+      sx={{ bottom: { xs: 'calc(84px + var(--safe-area-bottom))', md: 24 } }}
     >
       <Alert
         onClose={() => dispatch(hideSnackbar())}
         severity={snackbar.severity}
         variant="filled"
-        sx={{ width: '100%', maxWidth: 480 }}
+        sx={{ width: '100%', maxWidth: 440, borderRadius: '12px' }}
       >
         {snackbar.message}
       </Alert>

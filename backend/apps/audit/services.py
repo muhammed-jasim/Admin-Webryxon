@@ -7,7 +7,7 @@ from .models import AuditLog
 
 logger = logging.getLogger(__name__)
 
-_SECRET_KEYS = {"password", "token", "api_key", "totp_secret", "secret", "code", "backup_code", "refresh", "access"}
+_SECRET_KEYS = {"password", "new_password", "token", "api_key", "totp_secret", "secret", "code", "backup_code", "refresh", "access"}
 
 
 def client_ip(request):

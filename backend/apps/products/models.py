@@ -22,9 +22,18 @@ class Product(TimestampedModel):
         HEALTHY = "healthy", "Healthy"
         UNHEALTHY = "unhealthy", "Unhealthy"
 
+    class Environment(models.TextChoices):
+        PRODUCTION = "production", "Production"
+        TEST = "test", "Test"
+        STAGING = "staging", "Staging"
+        DEVELOPMENT = "development", "Development"
+
     name = models.CharField(max_length=120)
     slug = models.SlugField(max_length=50, unique=True)
     description = models.TextField(blank=True)
+    environment = models.CharField(
+        max_length=20, choices=Environment.choices, default=Environment.PRODUCTION, db_index=True
+    )
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.ACTIVE)
     adapter_key = models.CharField(max_length=30, default="erp")
     base_url = models.URLField(max_length=500, blank=True)

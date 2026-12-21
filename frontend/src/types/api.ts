@@ -5,11 +5,14 @@ export interface Paginated<T> {
   results: T[];
 }
 
+export type ProductEnvironment = 'production' | 'test' | 'staging' | 'development';
+
 export interface Product {
   id: number;
   name: string;
   slug: string;
   description: string;
+  environment: ProductEnvironment;
   status: 'active' | 'inactive' | 'maintenance';
   adapter_key: string;
   base_url: string;
@@ -77,6 +80,8 @@ export interface PlanSummary {
 
 export interface Subscription {
   id: number;
+  product_slug: string;
+  product_name: string;
   tenant_id: number;
   tenant_name: string;
   plan: PlanSummary | null;
@@ -86,6 +91,9 @@ export interface Subscription {
   trial_end: string | null;
   plan_start: string | null;
   renewal_date: string | null;
+  expiry_date: string | null;
+  expiry_status: 'active' | 'expiring' | 'expired';
+  days_to_expiry: number | null;
   cancelled_at: string | null;
   notes: string;
   created_at: string;
@@ -102,6 +110,12 @@ export interface Tenant {
   owner_name: string;
   owner_email: string;
   owner_phone: string;
+  phone: string;
+  address: string;
+  tax_number: string;
+  state: string;
+  country_code: string;
+  currency_code: string;
   industry_profile: string;
   industry_profile_code: string;
   industry_subtype: string;
@@ -114,13 +128,34 @@ export interface Tenant {
     products_used?: number;
     [key: string]: unknown;
   };
+  users_count: number;
   external_created_at: string | null;
   subscription: Subscription | null;
   created_at: string;
   updated_at: string;
 }
 
+export interface TenantUser {
+  id: number;
+  tenant_id: number;
+  product_slug: string;
+  external_user_id: string;
+  email: string;
+  full_name: string;
+  phone: string;
+  role: string;
+  is_account_owner: boolean;
+  is_active: boolean;
+  custom_role_name: string;
+  external_last_login_at: string | null;
+  external_created_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface TenantDetail extends Tenant {
+  plan_detail?: Plan | null;
+  company_users?: TenantUser[];
   recent_activity?: Array<{
     id: number;
     action: string;
@@ -162,6 +197,8 @@ export interface DashboardStats {
     target_type: string;
     target_id: string;
     product_slug: string;
+    before: Record<string, unknown>;
+    after: Record<string, unknown>;
     created_at: string;
   }>;
   products: Array<{

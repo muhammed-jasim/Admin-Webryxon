@@ -31,9 +31,6 @@ class BaseProductAdapter:
     def get_account(self, external_id):
         raise NotImplementedError
 
-    def list_plan_requests(self, **filters):
-        raise NotImplementedError
-
     # -- writes (write-through actions) ------------------------------------ #
     def change_plan(self, external_id, **payload):
         raise NotImplementedError
@@ -50,8 +47,18 @@ class BaseProductAdapter:
     def reactivate_account(self, external_id, **payload):
         raise NotImplementedError
 
-    def change_industry(self, external_id, **payload):
+    # -- god-mode detail / updates (ERP platform Phase-1b+) ------------------- #
+    def update_account(self, external_id, **payload):
         raise NotImplementedError
 
-    def mark_plan_request_handled(self, external_id, **payload):
+    def list_account_users(self, external_id, **filters):
+        raise NotImplementedError
+
+    def set_account_user_active(self, external_id, user_external_id, **payload):
+        raise NotImplementedError
+
+    def reset_account_user_password(self, external_id, user_external_id, **payload):
+        raise NotImplementedError
+
+    def update_plan(self, external_id, **payload):
         raise NotImplementedError

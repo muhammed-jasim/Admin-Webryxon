@@ -1,15 +1,12 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react';
-import { Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, useMediaQuery, useTheme } from '@mui/material';
+import { Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
 import WarningAmberOutlinedIcon from '@mui/icons-material/WarningAmberOutlined';
-import { Stack } from '@mui/material';
 
-/**
- * Generalised confirm dialog (from ERP `ConfirmDeleteDialog` provider pattern).
- * Usage: const confirm = useConfirm(); if (await confirm({ title, message, destructive: true })) ...
- */
 export interface ConfirmOptions {
   title: string;
   message?: string;
+  /** Optional product + environment scope shown prominently on risky actions. */
+  scope?: string;
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
@@ -29,8 +26,6 @@ interface PendingConfirm {
 }
 
 export function ConfirmProvider({ children }: { children: ReactNode }) {
-  const theme = useTheme();
-  const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const [pending, setPending] = useState<PendingConfirm | null>(null);
   const pendingRef = useRef<PendingConfirm | null>(null);
   pendingRef.current = pending;
@@ -51,26 +46,71 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   return (
     <ConfirmContext.Provider value={confirm}>
       {children}
-      <Dialog open={Boolean(pending)} onClose={() => handleClose(false)} maxWidth="xs" fullWidth fullScreen={fullScreen}>
+      <Dialog
+        open={Boolean(pending)}
+        onClose={() => handleClose(false)}
+        maxWidth="xs"
+        fullWidth
+        slotProps={{
+          paper: {
+            sx: {
+              m: 2,
+              borderRadius: '16px',
+            },
+          },
+        }}
+      >
         {opts && (
           <>
-            <DialogTitle>
+            <DialogTitle sx={{ pb: 1, fontSize: '1rem', fontWeight: 600 }}>
               <Stack direction="row" spacing={1} alignItems="center">
                 {opts.destructive && <WarningAmberOutlinedIcon color="error" fontSize="small" />}
-                {opts.title}
+                <span>{opts.title}</span>
               </Stack>
             </DialogTitle>
-            {opts.message && (
-              <DialogContent>
-                <DialogContentText>{opts.message}</DialogContentText>
+            {(opts.scope || opts.message) && (
+              <DialogContent sx={{ pt: 0.5, pb: 2 }}>
+                <Stack spacing={1.25}>
+                  {opts.scope && (
+                    <Box
+                      sx={{
+                        px: 1.25,
+                        py: 0.75,
+                        borderRadius: '10px',
+                        bgcolor: 'var(--wx-surface-subtle)',
+                        border: '1px solid',
+                        borderColor: 'divider',
+                      }}
+                    >
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        Target
+                      </Typography>
+                      <Typography variant="body2" fontWeight={600}>
+                        {opts.scope}
+                      </Typography>
+                    </Box>
+                  )}
+                  {opts.message && (
+                    <Typography variant="body2" color="text.secondary">
+                      {opts.message}
+                    </Typography>
+                  )}
+                </Stack>
               </DialogContent>
             )}
-            <DialogActions sx={{ px: 3, pb: 2 }}>
-              <Button onClick={() => handleClose(false)}>{opts.cancelLabel ?? 'Cancel'}</Button>
+            <DialogActions sx={{ px: 2.5, pb: 2.5, pt: 0, gap: 1 }}>
+              <Button
+                variant="outlined"
+                onClick={() => handleClose(false)}
+                sx={{ flex: 1, minHeight: 44 }}
+              >
+                {opts.cancelLabel ?? 'Cancel'}
+              </Button>
               <Button
                 onClick={() => handleClose(true)}
                 color={opts.destructive ? 'error' : 'primary'}
                 variant="contained"
+                sx={{ flex: 1, minHeight: 44 }}
               >
                 {opts.confirmLabel ?? 'Confirm'}
               </Button>

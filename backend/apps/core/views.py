@@ -180,6 +180,8 @@ class DashboardStatsView(View):
                 "target_type": entry.target_type,
                 "target_id": entry.target_id,
                 "product_slug": entry.product_slug,
+                "before": entry.before or {},
+                "after": entry.after or {},
                 "created_at": entry.created_at.isoformat(),
             }
             for entry in recent

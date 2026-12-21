@@ -1,14 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Box, Button, Paper, Skeleton, Stack, Typography } from '@mui/material';
 import ErrorOutlineOutlinedIcon from '@mui/icons-material/ErrorOutlineOutlined';
 import InboxOutlinedIcon from '@mui/icons-material/InboxOutlined';
 import RefreshOutlinedIcon from '@mui/icons-material/RefreshOutlined';
 
-/**
- * State views ported from ERP `components/common/StateViews.jsx`:
- * light-touch delayed skeleton (no flash on fast loads), empty, error, stale.
- */
-export function LoadingView({ rows = 3, delayMs = 300 }: { rows?: number; delayMs?: number }) {
+export function LoadingView({ rows = 3, delayMs = 200 }: { rows?: number; delayMs?: number }) {
   const [show, setShow] = useState(delayMs === 0);
 
   useEffect(() => {
@@ -22,16 +18,15 @@ export function LoadingView({ rows = 3, delayMs = 300 }: { rows?: number; delayM
   }
 
   return (
-    <Stack spacing={1.5} aria-busy="true">
+    <Stack spacing={1.5} aria-busy="true" aria-label="Loading">
       {Array.from({ length: rows }).map((_, idx) => (
-        <Paper key={idx} variant="outlined" sx={{ p: 2, borderRadius: 2.5 }}>
-          <Stack direction="row" spacing={2} alignItems="center">
-            <Skeleton variant="circular" width={40} height={40} />
-            <Stack spacing={1} sx={{ flex: 1 }}>
-              <Skeleton variant="text" width={`${42 + (idx % 3) * 14}%`} height={18} />
-              <Skeleton variant="text" width="65%" height={14} />
+        <Paper key={idx} variant="outlined" sx={{ p: 2, borderRadius: '16px' }}>
+          <Stack direction="row" spacing={1.5} alignItems="center">
+            <Stack spacing={0.75} sx={{ flex: 1, minWidth: 0 }}>
+              <Skeleton variant="text" width={`${45 + (idx % 3) * 14}%`} height={20} />
+              <Skeleton variant="text" width="70%" height={16} />
             </Stack>
-            <Skeleton variant="rounded" width={72} height={24} sx={{ borderRadius: 999 }} />
+            <Skeleton variant="rounded" width={72} height={26} sx={{ borderRadius: 999 }} />
           </Stack>
         </Paper>
       ))}
@@ -45,20 +40,21 @@ export function StaleRefreshNotice({ onRetry }: { onRetry?: () => void }) {
       direction="row"
       alignItems="center"
       justifyContent="space-between"
+      spacing={1}
       sx={{
         px: 1.5,
-        py: 0.75,
-        borderRadius: 2,
-        bgcolor: (t) => t.palette.warning.main + '14',
+        py: 1,
+        borderRadius: '12px',
+        bgcolor: 'var(--wx-status-amber-bg)',
         border: '1px solid',
         borderColor: 'warning.main',
       }}
     >
-      <Typography variant="caption" color="text.secondary">
+      <Typography variant="caption" color="text.primary" fontWeight={500}>
         Could not refresh — showing last saved data.
       </Typography>
       {onRetry && (
-        <Button size="small" startIcon={<RefreshOutlinedIcon sx={{ fontSize: 14 }} />} onClick={onRetry}>
+        <Button size="small" startIcon={<RefreshOutlinedIcon fontSize="small" />} onClick={onRetry}>
           Retry
         </Button>
       )}
@@ -73,7 +69,7 @@ export function EmptyStateView({
 }: {
   title?: string;
   description?: string;
-  action?: React.ReactNode;
+  action?: ReactNode;
 }) {
   return (
     <Paper
@@ -84,17 +80,17 @@ export function EmptyStateView({
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
-        gap: 0.75,
-        borderRadius: 3,
+        gap: 1,
+        borderRadius: '16px',
       }}
     >
       <Box
         sx={{
-          width: 40,
-          height: 40,
-          borderRadius: 2,
-          bgcolor: 'action.hover',
-          color: 'primary.main',
+          width: 44,
+          height: 44,
+          borderRadius: '12px',
+          bgcolor: 'var(--wx-surface-subtle)',
+          color: 'text.secondary',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -102,13 +98,13 @@ export function EmptyStateView({
       >
         <InboxOutlinedIcon fontSize="small" />
       </Box>
-      <Typography variant="subtitle2">{title}</Typography>
+      <Typography variant="subtitle1">{title}</Typography>
       {description && (
-        <Typography variant="caption" color="text.secondary" maxWidth={340}>
+        <Typography variant="body2" color="text.secondary" maxWidth={360}>
           {description}
         </Typography>
       )}
-      {action && <Box sx={{ mt: 0.75 }}>{action}</Box>}
+      {action && <Box sx={{ mt: 0.5 }}>{action}</Box>}
     </Paper>
   );
 }
@@ -129,18 +125,31 @@ export function ErrorStateView({
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
-        gap: 1,
+        gap: 1.25,
         borderColor: 'error.main',
-        borderRadius: 3,
+        borderRadius: '16px',
       }}
     >
-      <ErrorOutlineOutlinedIcon color="error" fontSize="small" />
+      <Box
+        sx={{
+          width: 40,
+          height: 40,
+          borderRadius: '12px',
+          bgcolor: 'var(--wx-status-red-bg)',
+          color: 'error.main',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <ErrorOutlineOutlinedIcon fontSize="small" />
+      </Box>
       <Typography variant="body2" fontWeight={500}>
         {message}
       </Typography>
       {onRetry && (
         <Button variant="outlined" color="error" onClick={onRetry}>
-          Retry
+          Try again
         </Button>
       )}
     </Paper>

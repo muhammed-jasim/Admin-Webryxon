@@ -8,23 +8,23 @@ import io
 from datetime import timedelta
 
 import django_filters
-from django.db.models import Q
+from django.db.models import DateField, Q
+from django.db.models.functions import Cast, Coalesce
 from django.http import StreamingHttpResponse
 from django.utils import timezone
 from rest_framework import permissions, serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
 from apps.accounts.permissions import IsAdminRole
 from apps.audit.models import AuditLog
 from apps.audit.services import log_action
 from apps.products.adapters import get_adapter
 from apps.products.adapters.base import ProductUpstreamError
-from apps.products.services import sync_single_account
+from apps.products.services import sync_single_account, upsert_account_users
 
-from .models import Subscription, Tenant
-from .serializers import SubscriptionSerializer, TenantSerializer
+from .models import Subscription, Tenant, TenantUser
+from .serializers import SubscriptionSerializer, TenantSerializer, TenantUserSerializer
 
 LIFECYCLE_ACTIONS = {"suspend", "reactivate", "change-plan", "extend-trial", "set-renewal"}
 
@@ -33,10 +33,11 @@ class TenantFilter(django_filters.FilterSet):
     product = django_filters.CharFilter(method="filter_product")
     status = django_filters.CharFilter(method="filter_status")
     plan = django_filters.CharFilter(method="filter_plan")
+    expiry = django_filters.CharFilter(method="filter_expiry")
 
     class Meta:
         model = Tenant
-        fields = ["product", "status", "plan", "is_onboarded", "is_active"]
+        fields = ["product", "status", "plan", "expiry", "is_onboarded", "is_active"]
 
     def filter_product(self, queryset, name, value):
         return queryset.filter(product__slug=value)
@@ -47,6 +48,27 @@ class TenantFilter(django_filters.FilterSet):
     def filter_plan(self, queryset, name, value):
         return queryset.filter(subscription__plan__code=value)
 
+    def filter_expiry(self, queryset, name, value):
+        """Effective expiry = renewal_date, else trial_end date (see subscription_expiry)."""
+        if value not in ("active", "expiring", "expired"):
+            return queryset
+        today = timezone.localdate()
+        soon = today + timedelta(days=7)
+        terminal = Q(subscription__status__in=["trial_expired", "expired"])
+        annotated = queryset.annotate(
+            _expiry=Coalesce(
+                "subscription__renewal_date",
+                Cast("subscription__trial_end", DateField()),
+            )
+        )
+        if value == "expired":
+            return annotated.filter(terminal | Q(_expiry__lt=today))
+        if value == "expiring":
+            return annotated.filter(~terminal, _expiry__gte=today, _expiry__lte=soon)
+        return annotated.filter(
+            ~terminal & (Q(_expiry__isnull=True) | Q(_expiry__gt=soon))
+        )
+
 
 def _tenant_snapshot(tenant):
     sub = getattr(tenant, "subscription", None)
@@ -54,7 +76,50 @@ def _tenant_snapshot(tenant):
         "name": tenant.name,
         "status": getattr(sub, "status", "") if sub else "",
         "plan_code": sub.plan.code if (sub and sub.plan) else "",
+        "plan_name": sub.plan.name if (sub and sub.plan) else "",
+        "renewal_date": sub.renewal_date.isoformat() if (sub and sub.renewal_date) else "",
+        "trial_end": sub.trial_end.isoformat() if (sub and sub.trial_end) else "",
     }
+
+
+def _company_snapshot(tenant):
+    return {
+        "name": tenant.name,
+        "owner_name": tenant.owner_name,
+        "owner_email": tenant.owner_email,
+        "owner_phone": tenant.owner_phone,
+        "phone": tenant.phone,
+        "tax_number": tenant.tax_number,
+        "state": tenant.state,
+        "industry_profile_code": tenant.industry_profile_code,
+        "industry_subtype": tenant.industry_subtype,
+        "is_active": tenant.is_active,
+    }
+
+
+def _detail_payload(tenant):
+    """Full tenant detail: base fields + complete plan + company users + activity."""
+    from apps.plans.serializers import PlanSerializer
+
+    data = TenantSerializer(tenant).data
+    sub = getattr(tenant, "subscription", None)
+    data["plan_detail"] = PlanSerializer(sub.plan).data if (sub and sub.plan_id) else None
+    data["company_users"] = TenantUserSerializer(tenant.users.all(), many=True).data
+    entries = (
+        AuditLog.objects.filter(target_type="tenant", target_id=str(tenant.pk)).order_by("-created_at")[:20]
+    )
+    data["recent_activity"] = [
+        {
+            "id": entry.pk,
+            "action": entry.action,
+            "actor_email": entry.actor_email,
+            "before": entry.before,
+            "after": entry.after,
+            "created_at": entry.created_at.isoformat(),
+        }
+        for entry in entries
+    ]
+    return data
 
 
 class TenantViewSet(viewsets.ReadOnlyModelViewSet):
@@ -70,29 +135,121 @@ class TenantViewSet(viewsets.ReadOnlyModelViewSet):
     ordering = ["-external_created_at"]
 
     def get_permissions(self):
-        if self.action in ("list", "retrieve", "export"):
+        if self.action in ("list", "retrieve", "export", "users"):
             return [permissions.IsAuthenticated()]
         return [IsAdminRole()]
 
     # -- detail enrichment --------------------------------------------------- #
     def retrieve(self, request, *args, **kwargs):
-        response = super().retrieve(request, *args, **kwargs)
         tenant = self.get_object()
-        entries = (
-            AuditLog.objects.filter(target_type="tenant", target_id=str(tenant.pk)).order_by("-created_at")[:20]
+        return Response(_detail_payload(tenant))
+
+    # -- god-mode full detail / company users ---------------------------------- #
+    @action(detail=True, methods=["post"], url_path="refresh")
+    def refresh(self, request, pk=None):
+        """Re-fetch this one account live from the product and refresh the mirror."""
+        tenant = self.get_object()
+        adapter = get_adapter(tenant.product)
+        try:
+            account_payload = adapter.get_account(tenant.external_id)
+        except ProductUpstreamError as exc:
+            return Response({"detail": exc.detail}, status=exc.status_code)
+        refreshed = sync_single_account(tenant.product, account_payload) or tenant
+        refreshed.refresh_from_db()
+        log_action(
+            actor=request.user, action="tenant.refresh", target_type="tenant",
+            target_id=str(tenant.pk), request=request, product_slug=tenant.product.slug,
+            after=_tenant_snapshot(refreshed),
         )
-        response.data["recent_activity"] = [
-            {
-                "id": entry.pk,
-                "action": entry.action,
-                "actor_email": entry.actor_email,
-                "before": entry.before,
-                "after": entry.after,
-                "created_at": entry.created_at.isoformat(),
-            }
-            for entry in entries
-        ]
-        return response
+        return Response(_detail_payload(refreshed))
+
+    @action(detail=True, methods=["post"], url_path="update-profile")
+    def update_profile(self, request, pk=None):
+        """Edit company + owner fields; writes through to ERP first."""
+        tenant = self.get_object()
+        serializer = TenantProfileUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        payload = {k: v for k, v in serializer.validated_data.items() if v is not None}
+        if not payload:
+            return Response({"detail": "Provide at least one field to update."}, status=400)
+        before = _company_snapshot(tenant)
+        adapter = get_adapter(tenant.product)
+        try:
+            account_payload = adapter.update_account(tenant.external_id, **payload)
+        except ProductUpstreamError as exc:
+            return Response({"detail": exc.detail}, status=exc.status_code)
+        refreshed = sync_single_account(tenant.product, account_payload) or tenant
+        refreshed.refresh_from_db()
+        log_action(
+            actor=request.user, action="tenant.update_profile", target_type="tenant",
+            target_id=str(tenant.pk), request=request, product_slug=tenant.product.slug,
+            before=before, after=_company_snapshot(refreshed),
+        )
+        return Response(_detail_payload(refreshed))
+
+    @action(detail=True, methods=["get"], url_path="users")
+    def users(self, request, pk=None):
+        """ERP users of this company (mirror; live-fetches on first miss)."""
+        tenant = self.get_object()
+        if not tenant.users.exists():
+            try:
+                adapter = get_adapter(tenant.product)
+                payload = adapter.list_account_users(tenant.external_id)
+                users = payload.get("results") or payload.get("users") or []
+                upsert_account_users(tenant.product, tenant, users)
+            except ProductUpstreamError as exc:
+                # Never silently show "no users" when ERP is actually down/misconfigured.
+                return Response({"detail": exc.detail}, status=exc.status_code)
+        return Response(TenantUserSerializer(tenant.users.all(), many=True).data)
+
+    @action(detail=True, methods=["post"], url_path=r"users/(?P<user_pk>[^/.]+)/set-active")
+    def set_user_active(self, request, pk=None, user_pk=None):
+        tenant = self.get_object()
+        mirror_user = TenantUser.objects.filter(tenant=tenant, pk=user_pk).first()
+        if mirror_user is None:
+            return Response({"detail": "User not found for this company. Refresh the account first."}, status=404)
+        serializer = SetUserActiveSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        before = {"email": mirror_user.email, "is_active": mirror_user.is_active}
+        adapter = get_adapter(tenant.product)
+        try:
+            user_payload = adapter.set_account_user_active(
+                tenant.external_id, mirror_user.external_user_id,
+                is_active=serializer.validated_data["is_active"],
+            )
+        except ProductUpstreamError as exc:
+            return Response({"detail": exc.detail}, status=exc.status_code)
+        upsert_account_users(tenant.product, tenant, [user_payload])
+        mirror_user.refresh_from_db()
+        log_action(
+            actor=request.user, action="tenant.user_set_active", target_type="tenant_user",
+            target_id=str(mirror_user.pk), request=request, product_slug=tenant.product.slug,
+            before=before, after={"email": mirror_user.email, "is_active": mirror_user.is_active},
+        )
+        return Response(TenantUserSerializer(mirror_user).data)
+
+    @action(detail=True, methods=["post"], url_path=r"users/(?P<user_pk>[^/.]+)/reset-password")
+    def reset_user_password(self, request, pk=None, user_pk=None):
+        tenant = self.get_object()
+        mirror_user = TenantUser.objects.filter(tenant=tenant, pk=user_pk).first()
+        if mirror_user is None:
+            return Response({"detail": "User not found for this company. Refresh the account first."}, status=404)
+        serializer = ResetUserPasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        adapter = get_adapter(tenant.product)
+        try:
+            adapter.reset_account_user_password(
+                tenant.external_id, mirror_user.external_user_id,
+                new_password=serializer.validated_data["new_password"],
+            )
+        except ProductUpstreamError as exc:
+            return Response({"detail": exc.detail}, status=exc.status_code)
+        log_action(
+            actor=request.user, action="tenant.user_reset_password", target_type="tenant_user",
+            target_id=str(mirror_user.pk), request=request, product_slug=tenant.product.slug,
+            after={"email": mirror_user.email, "password_reset": True},
+        )
+        return Response({"detail": f"Password updated for {mirror_user.email}."})
 
     # -- write-through helper ------------------------------------------------ #
     def _write_through(self, request, tenant, audit_action, adapter_call, payload=None):
@@ -151,10 +308,16 @@ class TenantViewSet(viewsets.ReadOnlyModelViewSet):
         tenant = self.get_object()
         serializer = ChangePlanSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        # DRF parses dates into date/datetime objects — the ERP API expects strings.
+        payload = dict(serializer.validated_data)
+        if payload.get("renewal_date") is not None:
+            payload["renewal_date"] = payload["renewal_date"].isoformat()
+        if payload.get("plan_start") is not None:
+            payload["plan_start"] = payload["plan_start"].isoformat()
         return self._write_through(
             request, tenant, "change_plan",
             lambda adapter, p: self._adapter_call(tenant, "change_plan", p),
-            serializer.validated_data,
+            payload,
         )
 
     @action(detail=True, methods=["post"], url_path="extend-trial")
@@ -182,7 +345,8 @@ class TenantViewSet(viewsets.ReadOnlyModelViewSet):
         tenant = self.get_object()
         serializer = SetRenewalSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        payload = {"renewal_date": serializer.validated_data.get("renewal_date") or ""}
+        renewal = serializer.validated_data.get("renewal_date")
+        payload = {"renewal_date": renewal.isoformat() if renewal is not None else ""}
         if serializer.validated_data.get("notes"):
             payload["notes"] = serializer.validated_data["notes"]
         return self._write_through(
@@ -306,6 +470,32 @@ class BulkActionSerializer(serializers.Serializer):
     ids = serializers.ListField(child=serializers.IntegerField(), allow_empty=False)
     action = serializers.ChoiceField(choices=sorted(LIFECYCLE_ACTIONS))
     params = serializers.DictField(required=False, default=dict)
+
+
+class TenantProfileUpdateSerializer(serializers.Serializer):
+    """Whitelisted company/owner fields for POST tenants/<id>/update-profile/."""
+
+    name = serializers.CharField(max_length=150, required=False)
+    phone = serializers.CharField(max_length=30, required=False, allow_blank=True)
+    address = serializers.CharField(required=False, allow_blank=True)
+    tax_number = serializers.CharField(max_length=60, required=False, allow_blank=True)
+    state = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    country_code = serializers.CharField(max_length=16, required=False, allow_blank=True)
+    currency_code = serializers.CharField(max_length=10, required=False, allow_blank=True)
+    is_active = serializers.BooleanField(required=False)
+    industry_profile_code = serializers.SlugField(required=False)
+    industry_subtype = serializers.CharField(max_length=40, required=False, allow_blank=True)
+    owner_name = serializers.CharField(max_length=120, required=False)
+    owner_email = serializers.EmailField(required=False)
+    owner_phone = serializers.CharField(max_length=30, required=False, allow_blank=True)
+
+
+class SetUserActiveSerializer(serializers.Serializer):
+    is_active = serializers.BooleanField()
+
+
+class ResetUserPasswordSerializer(serializers.Serializer):
+    new_password = serializers.CharField(min_length=8, write_only=True, trim_whitespace=False)
 
 
 class SubscriptionFilter(django_filters.FilterSet):

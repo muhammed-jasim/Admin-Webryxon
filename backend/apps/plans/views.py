@@ -5,6 +5,9 @@ from rest_framework.response import Response
 
 from apps.accounts.permissions import IsAdminRole, SupportReadOnlyMutationDenied
 from apps.audit.services import log_action
+from apps.products.adapters import get_adapter
+from apps.products.adapters.base import ProductUpstreamError
+from apps.products.services import upsert_plan
 
 from .models import Plan
 from .serializers import PlanSerializer
@@ -60,6 +63,51 @@ class PlanViewSet(viewsets.ModelViewSet):
             before=before,
             after={"name": plan.name, "monthly_price": str(plan.monthly_price or ""), "is_active": plan.is_active},
         )
+
+    @action(detail=True, methods=["post"], url_path="push-to-product")
+    def push_to_product(self, request, pk=None):
+        """Push this plan's edited definition back to the product (ERP write-back)."""
+        plan = self.get_object()
+        if not plan.external_id:
+            return Response(
+                {"detail": "This plan has no product id yet — sync the product first, then push."},
+                status=400,
+            )
+        before = {
+            "name": plan.name,
+            "monthly_price": str(plan.monthly_price) if plan.monthly_price is not None else None,
+            "yearly_price": str(plan.yearly_price) if plan.yearly_price is not None else None,
+            "is_active": plan.is_active,
+        }
+        payload = {
+            "name": plan.name,
+            "tagline": plan.tagline,
+            "monthly_price": str(plan.monthly_price) if plan.monthly_price is not None else None,
+            "yearly_price": str(plan.yearly_price) if plan.yearly_price is not None else None,
+            "limits": plan.limits or {},
+            "highlights": plan.highlights or [],
+            "sort_order": plan.sort_order,
+            "is_active": plan.is_active,
+        }
+        adapter = get_adapter(plan.product)
+        try:
+            plan_payload = adapter.update_plan(plan.external_id, **payload)
+        except ProductUpstreamError as exc:
+            return Response({"detail": exc.detail}, status=exc.status_code)
+        refreshed = upsert_plan(plan.product, plan_payload) or plan
+        refreshed.refresh_from_db()
+        log_action(
+            actor=request.user, action="plan.push_to_product", target_type="plan",
+            target_id=str(plan.pk), request=request, product_slug=plan.product.slug,
+            before=before,
+            after={
+                "name": refreshed.name,
+                "monthly_price": str(refreshed.monthly_price) if refreshed.monthly_price is not None else None,
+                "yearly_price": str(refreshed.yearly_price) if refreshed.yearly_price is not None else None,
+                "is_active": refreshed.is_active,
+            },
+        )
+        return Response(PlanSerializer(refreshed).data)
 
     @action(detail=True, methods=["get"])
     def tenants(self, request, pk=None):
