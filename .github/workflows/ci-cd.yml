@@ -1,0 +1,112 @@
+name: CI/CD — Test, Build & Deploy to Render
+
+# Runs backend tests + frontend typecheck/build on every PR and push to main.
+# After checks pass on main (or manual dispatch), triggers Render Deploy Hooks
+# if configured in GitHub repository secrets:
+#   - RENDER_DEPLOY_HOOK_URL          (required to trigger webryxon-admin-api)
+#   - RENDER_FRONTEND_DEPLOY_HOOK_URL (optional, for webryxon-admin-web static site)
+#
+# Leave RENDER_DEPLOY_HOOK_URL unset if you rely on Render's native GitHub
+# Auto-Deploy so deploys do not run twice.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  backend-test:
+    name: Backend checks & tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run Django system check
+        env:
+          DJANGO_SETTINGS_MODULE: config.settings.test
+          DJANGO_SECRET_KEY: ci-test-only-secret-key-at-least-32-bytes-long
+        run: python manage.py check
+
+      - name: Run Django test suite
+        env:
+          DJANGO_SETTINGS_MODULE: config.settings.test
+          DJANGO_SECRET_KEY: ci-test-only-secret-key-at-least-32-bytes-long
+        run: python manage.py test
+
+  frontend-build:
+    name: Frontend typecheck & build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Typecheck & build production bundle
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://webryxon-admin-api.onrender.com/api/v1' }}
+        run: npm run build
+
+  deploy-render:
+    name: Trigger Render deploy
+    needs: [backend-test, frontend-build]
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trigger Render backend deploy hook
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "::warning::RENDER_DEPLOY_HOOK_URL secret is not set — skipping backend deploy hook."
+            exit 0
+          fi
+          echo "Triggering Render deploy for webryxon-admin-api..."
+          curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"
+          echo ""
+
+      - name: Trigger Render frontend deploy hook (optional)
+        env:
+          RENDER_FRONTEND_DEPLOY_HOOK_URL: ${{ secrets.RENDER_FRONTEND_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_FRONTEND_DEPLOY_HOOK_URL" ]; then
+            echo "RENDER_FRONTEND_DEPLOY_HOOK_URL not set — skipping frontend deploy hook."
+            exit 0
+          fi
+          echo "Triggering Render deploy for webryxon-admin-web..."
+          curl -fsS -X POST "$RENDER_FRONTEND_DEPLOY_HOOK_URL"
+          echo ""

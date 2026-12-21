@@ -1,0 +1,40 @@
+name: Keep Render backend & Neon DB awake
+
+# Pings /api/health/ every 10 minutes (plus manual workflow_dispatch trigger).
+# Unlike /api/ping/, /api/health/ executes `SELECT 1`, keeping both the Render
+# web service and the Neon PostgreSQL compute warm.
+#
+# Override the target URL anytime by setting GitHub Repository Variable:
+#   ADMIN_HEALTH_URL = https://<your-api-domain>/api/health/
+
+on:
+  schedule:
+    - cron: "2,12,22,32,42,52 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: keep-alive-admin
+  cancel-in-progress: false
+
+jobs:
+  wake:
+    name: Wake Render API & Neon DB
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Ping /api/health/ (wakes Render + Postgres SELECT 1)
+        env:
+          HEALTH_URL: ${{ vars.ADMIN_HEALTH_URL || 'https://webryxon-admin-api.onrender.com/api/health/' }}
+        run: |
+          for attempt in 1 2 3; do
+            echo "Attempt $attempt: GET $HEALTH_URL"
+            if curl -fsS --max-time 90 "$HEALTH_URL"; then
+              echo ""
+              echo "Render backend and PostgreSQL DB are awake."
+              exit 0
+            fi
+            echo "Attempt $attempt failed; waiting 20s before retrying (cold start can take ~50s)."
+            sleep 20
+          done
+          echo "::warning::Backend/DB did not respond after 3 attempts."
+          exit 1

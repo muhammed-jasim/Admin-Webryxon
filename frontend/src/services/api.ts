@@ -129,15 +129,32 @@ api.interceptors.response.use(
   }
 );
 
+export type WakeStatus = 'ready' | 'degraded' | 'unreachable';
+
+function getApiRootUrl(): string {
+  const trimmed = API_BASE_URL.replace(/\/+$/, '');
+  return trimmed.replace(/\/v\d+$/, '');
+}
+
+/** Wake the Render web service (/api/ping/) and PostgreSQL DB (/api/health/) and report status. */
+export async function wakeBackendWithStatus(): Promise<WakeStatus> {
+  const root = getApiRootUrl();
+  try {
+    await axios.get(`${root}/ping/`, { timeout: COLD_START_TIMEOUT_MS });
+  } catch {
+    return 'unreachable';
+  }
+  try {
+    const res = await axios.get(`${root}/health/`, { timeout: COLD_START_TIMEOUT_MS });
+    return res.status === 200 ? 'ready' : 'degraded';
+  } catch {
+    return 'degraded';
+  }
+}
+
 /** Silently wake the web service (/api/ping/) and database (/api/health/). */
 export function wakeBackend(): void {
-  const trimmed = API_BASE_URL.replace(/\/+$/, '');
-  const root = trimmed.replace(/\/v\d+$/, '');
-  axios
-    .get(`${root}/ping/`, { timeout: COLD_START_TIMEOUT_MS })
-    .catch(() => null)
-    .then(() => axios.get(`${root}/health/`, { timeout: COLD_START_TIMEOUT_MS }).catch(() => null))
-    .catch(() => null);
+  void wakeBackendWithStatus();
 }
 
 export function extractErrorMessage(error: unknown, fallback: string): string {

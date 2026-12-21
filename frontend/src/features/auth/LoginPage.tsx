@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   Alert,
   Box,
@@ -13,6 +13,7 @@ import {
 } from '@mui/material';
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import MailOutlineRoundedIcon from '@mui/icons-material/MailOutlineRounded';
+import RefreshRoundedIcon from '@mui/icons-material/RefreshRounded';
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
 import VisibilityOffOutlinedIcon from '@mui/icons-material/VisibilityOffOutlined';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
@@ -21,7 +22,9 @@ import { useDispatch, useSelector } from 'react-redux';
 import type { AppDispatch, RootState } from '../../app/store';
 import { clearError, loginUser } from './authSlice';
 import AuthLayout from './AuthLayout';
-import { wakeBackend } from '../../services/api';
+import { wakeBackendWithStatus, type WakeStatus } from '../../services/api';
+
+type WakeUiState = 'waking' | WakeStatus;
 
 export default function LoginPage() {
   const dispatch = useDispatch<AppDispatch>();
@@ -32,10 +35,17 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [emailError, setEmailError] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [wakeState, setWakeState] = useState<WakeUiState>('waking');
+
+  const runWake = useCallback(async () => {
+    setWakeState('waking');
+    const status = await wakeBackendWithStatus();
+    setWakeState(status);
+  }, []);
 
   useEffect(() => {
-    wakeBackend();
-  }, []);
+    void runWake();
+  }, [runWake]);
 
   useEffect(() => {
     if (user) navigate('/dashboard', { replace: true });
@@ -73,6 +83,24 @@ export default function LoginPage() {
       else if (result.payload.access) navigate('/dashboard', { replace: true });
     }
   };
+
+  const wakeColor =
+    wakeState === 'ready'
+      ? 'success.main'
+      : wakeState === 'waking'
+      ? 'text.secondary'
+      : wakeState === 'degraded'
+      ? 'warning.main'
+      : 'error.main';
+
+  const wakeLabel =
+    wakeState === 'ready'
+      ? 'Server & DB ready'
+      : wakeState === 'waking'
+      ? 'Waking server & DB…'
+      : wakeState === 'degraded'
+      ? 'Server awake · DB waking'
+      : 'Server asleep or unreachable';
 
   return (
     <AuthLayout title="Welcome back" subtitle="Sign in with your Webryxon administrator credentials.">
@@ -186,13 +214,56 @@ export default function LoginPage() {
             direction="row"
             spacing={1}
             alignItems="center"
-            justifyContent="center"
+            justifyContent="space-between"
+            flexWrap="wrap"
+            useFlexGap
             sx={{ pt: 0.5, color: 'text.secondary' }}
           >
-            <ShieldOutlinedIcon sx={{ fontSize: 16 }} />
-            <Typography variant="caption" color="text.secondary">
-              Protected by two-factor authentication
-            </Typography>
+            <Stack direction="row" spacing={0.75} alignItems="center">
+              <ShieldOutlinedIcon sx={{ fontSize: 15 }} />
+              <Typography variant="caption" color="text.secondary">
+                2FA protected
+              </Typography>
+            </Stack>
+
+            <Stack direction="row" spacing={0.75} alignItems="center">
+              {wakeState === 'waking' ? (
+                <CircularProgress size={10} color="inherit" />
+              ) : (
+                <Box
+                  aria-hidden="true"
+                  sx={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: '50%',
+                    bgcolor: wakeColor,
+                    flexShrink: 0,
+                  }}
+                />
+              )}
+              <Typography variant="caption" color="text.secondary">
+                {wakeLabel}
+              </Typography>
+              {wakeState !== 'waking' && (
+                <Button
+                  type="button"
+                  size="small"
+                  variant="text"
+                  onClick={() => void runWake()}
+                  startIcon={<RefreshRoundedIcon sx={{ fontSize: '14px !important' }} />}
+                  sx={{
+                    minHeight: 28,
+                    minWidth: 'auto',
+                    px: 0.75,
+                    py: 0,
+                    fontSize: '0.75rem',
+                    '@media (min-width: 768px)': { minHeight: 24 },
+                  }}
+                >
+                  Wake
+                </Button>
+              )}
+            </Stack>
           </Stack>
         </Stack>
       </form>
