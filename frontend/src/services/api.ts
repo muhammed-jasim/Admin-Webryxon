@@ -16,11 +16,31 @@ const COLD_START_TIMEOUT_MS = 60000;
 const COLD_START_RETRY_DELAYS_MS = [1500, 3000, 5000];
 const COLD_START_RETRY_STATUSES = new Set([502, 503, 504]);
 
-let accessToken: string | null = null;
+const ACCESS_TOKEN_STORAGE_KEY = 'webryxon_admin_access';
+
+function loadStoredAccessToken(): string | null {
+  try {
+    return localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+let accessToken: string | null = loadStoredAccessToken();
 let onSessionExpired: (() => void) | null = null;
+
+export function hasStoredAccessToken(): boolean {
+  return Boolean(accessToken);
+}
 
 export function setAccessToken(token: string | null): void {
   accessToken = token;
+  try {
+    if (token) localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, token);
+    else localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function registerSessionExpiredCallback(callback: (() => void) | null): void {

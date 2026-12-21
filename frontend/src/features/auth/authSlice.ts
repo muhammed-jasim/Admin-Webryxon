@@ -1,5 +1,6 @@
+import axios from 'axios';
 import { createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/toolkit';
-import api, { extractErrorMessage, setAccessToken } from '../../services/api';
+import api, { extractErrorMessage, hasStoredAccessToken, setAccessToken } from '../../services/api';
 
 export type AdminRole = 'super_admin' | 'admin' | 'support';
 
@@ -37,6 +38,25 @@ export interface Confirm2faResult {
 }
 
 const PRE_AUTH_STORAGE_KEY = 'webryxon_admin_pre_auth';
+const USER_STORAGE_KEY = 'webryxon_admin_user';
+
+function getStoredUser(): AdminUser | null {
+  try {
+    const raw = localStorage.getItem(USER_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as AdminUser) : null;
+  } catch {
+    return null;
+  }
+}
+
+function setStoredUser(user: AdminUser | null): void {
+  try {
+    if (!user) localStorage.removeItem(USER_STORAGE_KEY);
+    else localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function getStoredPreAuth(): { token: string; reason: string } | null {
   try {
@@ -66,9 +86,12 @@ interface AuthState {
 }
 
 const storedPreAuth = getStoredPreAuth();
+const storedUser = hasStoredAccessToken() ? getStoredUser() : null;
+if (!hasStoredAccessToken()) setStoredUser(null);
+
 const initialState: AuthState = {
-  user: null,
-  initialized: false,
+  user: storedUser,
+  initialized: Boolean(storedUser),
   loading: false,
   error: null,
   preAuthToken: storedPreAuth?.token ?? null,
@@ -80,9 +103,14 @@ export const hydrateAuth = createAsyncThunk('auth/hydrate', async (_, { rejectWi
   try {
     const res = await api.get('/auth/me/');
     return res.data.user as AdminUser;
-  } catch {
-    setAccessToken(null);
-    return rejectWithValue('Session expired.');
+  } catch (error) {
+    const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+    if (status === 401 || status === 403) {
+      setAccessToken(null);
+      setStoredUser(null);
+      return rejectWithValue('unauthorized');
+    }
+    return rejectWithValue('network');
   }
 });
 
@@ -170,6 +198,7 @@ export const logoutUser = createAsyncThunk('auth/logout', async () => {
     // Clear local session regardless of network response.
   } finally {
     setAccessToken(null);
+    setStoredUser(null);
     setStoredPreAuth(null);
   }
   return true;
@@ -184,6 +213,8 @@ const authSlice = createSlice({
       state.preAuthToken = null;
       state.preAuthReason = null;
       state.error = null;
+      setAccessToken(null);
+      setStoredUser(null);
       setStoredPreAuth(null);
     },
     clearPreAuth(state) {
@@ -193,6 +224,7 @@ const authSlice = createSlice({
     },
     setUser(state, action: PayloadAction<AdminUser | null>) {
       state.user = action.payload;
+      setStoredUser(action.payload);
       if (action.payload) state.initialized = true;
     },
     clearError(state) {
@@ -202,18 +234,22 @@ const authSlice = createSlice({
   extraReducers: (builder) => {
     builder
       .addCase(hydrateAuth.pending, (state) => {
-        state.loading = true;
+        if (!state.initialized) state.loading = true;
       })
       .addCase(hydrateAuth.fulfilled, (state, action) => {
         state.loading = false;
         state.initialized = true;
         state.user = action.payload;
+        setStoredUser(action.payload);
         state.error = null;
       })
-      .addCase(hydrateAuth.rejected, (state) => {
+      .addCase(hydrateAuth.rejected, (state, action) => {
         state.loading = false;
         state.initialized = true;
-        state.user = null;
+        if (action.payload === 'unauthorized' || !hasStoredAccessToken()) {
+          state.user = null;
+          setStoredUser(null);
+        }
       })
       .addCase(loginUser.pending, (state) => {
         state.loading = true;
@@ -233,6 +269,7 @@ const authSlice = createSlice({
           setStoredPreAuth({ token: payload.pre_auth_token, reason: 'setup_required' });
         } else if (payload.user) {
           state.user = payload.user;
+          setStoredUser(payload.user);
           state.initialized = true;
           state.preAuthToken = null;
           state.preAuthReason = null;
@@ -252,6 +289,7 @@ const authSlice = createSlice({
         state.error = null;
         if (action.payload.user) {
           state.user = action.payload.user;
+          setStoredUser(action.payload.user);
           state.initialized = true;
         }
         state.preAuthToken = null;
@@ -266,9 +304,11 @@ const authSlice = createSlice({
         state.error = null;
         if (action.payload.user) {
           state.user = action.payload.user;
+          setStoredUser(action.payload.user);
           state.initialized = true;
         } else if (action.payload.totp_enabled && state.user) {
           state.user = { ...state.user, totp_enabled: true };
+          setStoredUser(state.user);
         }
         if (action.payload.access) {
           state.preAuthToken = null;
@@ -278,6 +318,7 @@ const authSlice = createSlice({
       })
       .addCase(fetchMe.fulfilled, (state, action) => {
         state.user = action.payload;
+        setStoredUser(action.payload);
       })
       .addCase(logoutUser.fulfilled, (state) => {
         state.user = null;

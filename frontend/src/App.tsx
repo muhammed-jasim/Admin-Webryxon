@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CssBaseline, ThemeProvider } from '@mui/material';
 import { BrowserRouter, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
@@ -7,23 +7,18 @@ import { createAppTheme } from './theme/theme';
 import AppRouter from './routes/AppRouter';
 import NotificationStack from './components/common/NotificationStack';
 import { ConfirmProvider } from './components/common/ConfirmDialog';
-import { hydrateAuth, clearSession, logoutUser } from './features/auth/authSlice';
-import { registerSessionExpiredCallback, setAccessToken } from './services/api';
-
-const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
-const IDLE_CHECK_INTERVAL_MS = 30 * 1000;
+import { hydrateAuth, clearSession } from './features/auth/authSlice';
+import { registerSessionExpiredCallback } from './services/api';
 
 function getSystemPrefersDark(): boolean {
   if (typeof window === 'undefined' || !window.matchMedia) return false;
   return window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
-/** Registers session-expired handling and the idle-session timeout (30 min). */
+/** Registers session-expired handling (persistent login — no idle auto-logout). */
 function SessionEffects() {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
-  const user = useSelector((state: RootState) => state.auth.user);
-  const lastActivityRef = useRef<number>(Date.now());
 
   useEffect(() => {
     registerSessionExpiredCallback(() => {
@@ -32,27 +27,6 @@ function SessionEffects() {
     });
     return () => registerSessionExpiredCallback(null);
   }, [dispatch, navigate]);
-
-  useEffect(() => {
-    if (!user) return undefined;
-    lastActivityRef.current = Date.now();
-    const touch = () => {
-      lastActivityRef.current = Date.now();
-    };
-    const events: Array<keyof WindowEventMap> = ['mousedown', 'keydown', 'touchstart'];
-    events.forEach((name) => window.addEventListener(name, touch, { passive: true }));
-    const timer = window.setInterval(async () => {
-      if (Date.now() - lastActivityRef.current > IDLE_TIMEOUT_MS) {
-        await dispatch(logoutUser());
-        setAccessToken(null);
-        navigate('/login', { replace: true });
-      }
-    }, IDLE_CHECK_INTERVAL_MS);
-    return () => {
-      events.forEach((name) => window.removeEventListener(name, touch));
-      window.clearInterval(timer);
-    };
-  }, [dispatch, navigate, user]);
 
   return null;
 }
