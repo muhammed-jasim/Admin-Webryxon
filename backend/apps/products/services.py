@@ -139,18 +139,24 @@ def upsert_account(product, acc):
                 name=sub_data.get("effective_plan_name") or sub_data.get("plan_name") or plan_code.title(),
                 limits=sub_data.get("limits") or {},
             )
+    sub_defaults = {
+        "product": product,
+        "plan": plan,
+        "status": (status or Subscription.Status.TRIAL)[:20],
+        "trial_start": _parse_dt(sub_data.get("trial_start")),
+        "trial_end": _parse_dt(sub_data.get("trial_end")),
+        "plan_start": _parse_dt(sub_data.get("plan_start")),
+        "renewal_date": _parse_date(sub_data.get("renewal_date")),
+        "raw": {**sub_data, "plan_prices": acc.get("plan_prices") or {}},
+    }
+    if "extra_users" in sub_data and sub_data.get("extra_users") is not None:
+        try:
+            sub_defaults["extra_users"] = max(0, int(sub_data.get("extra_users") or 0))
+        except (TypeError, ValueError):
+            pass
     Subscription.objects.update_or_create(
         tenant=tenant,
-        defaults={
-            "product": product,
-            "plan": plan,
-            "status": (status or Subscription.Status.TRIAL)[:20],
-            "trial_start": _parse_dt(sub_data.get("trial_start")),
-            "trial_end": _parse_dt(sub_data.get("trial_end")),
-            "plan_start": _parse_dt(sub_data.get("plan_start")),
-            "renewal_date": _parse_date(sub_data.get("renewal_date")),
-            "raw": {**sub_data, "plan_prices": acc.get("plan_prices") or {}},
-        },
+        defaults=sub_defaults,
     )
     # Full-detail payloads carry every ERP user of the company.
     users = acc.get("users")

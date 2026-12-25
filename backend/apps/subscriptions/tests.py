@@ -340,6 +340,16 @@ class PlanRenewalFakeAdapter(GodFakeAdapter):
             account["subscription"]["renewal_date"] = str(payload["renewal_date"])
         return account
 
+    def set_extra_users(self, external_id, **payload):
+        self.captured = dict(payload)
+        account = full_account_payload()
+        extra = int(payload.get("extra_users", 0))
+        account["subscription"]["extra_users"] = extra
+        account["subscription"]["limits"]["base_max_users"] = 6
+        account["subscription"]["limits"]["extra_users"] = extra
+        account["subscription"]["limits"]["max_users"] = 6 + extra
+        return account
+
 
 class ExpiryAndRenewalTests(TestCase):
     def setUp(self):
@@ -432,3 +442,41 @@ class ExpiryAndRenewalTests(TestCase):
         self.assertEqual(log.after["renewal_date"], "2027-03-15")
         self.assertEqual(log.after["plan_code"], "pro")
         self.assertIn("renewal_date", log.before)
+
+    def test_set_extra_users_writes_through_and_audits(self):
+        client = self._client()
+        fake = PlanRenewalFakeAdapter(self.product)
+        with patch("apps.subscriptions.views.get_adapter", return_value=fake):
+            res = client.post(
+                f"/api/v1/tenants/{self.tenant.pk}/set-extra-users/",
+                {"extra_users": 3, "notes": "Paid extra seats"},
+                format="json",
+            )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(fake.captured["extra_users"], 3)
+        self.assertEqual(res.data["subscription"]["extra_users"], 3)
+        self.sub.refresh_from_db()
+        self.assertEqual(self.sub.extra_users, 3)
+        log = AuditLog.objects.filter(action="tenant.set_extra_users", target_id=str(self.tenant.pk)).latest("pk")
+        self.assertEqual(log.before["extra_users"], 0)
+        self.assertEqual(log.after["extra_users"], 3)
+
+    def test_set_extra_users_validation_and_permissions(self):
+        client = self._client()
+        res = client.post(
+            f"/api/v1/tenants/{self.tenant.pk}/set-extra-users/",
+            {"extra_users": -2},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 400)
+
+        support = make_user("support2@webryxon.test", role=AdminUser.Role.SUPPORT, full_name="Support 2")
+        support_client = APIClient()
+        login = support_client.post("/api/v1/auth/login/", {"email": support.email, "password": STRONG}, format="json")
+        support_client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
+        res = support_client.post(
+            f"/api/v1/tenants/{self.tenant.pk}/set-extra-users/",
+            {"extra_users": 2},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 403)

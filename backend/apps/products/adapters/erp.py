@@ -128,6 +128,9 @@ class ERPAdapter(BaseProductAdapter):
     def set_renewal(self, external_id, **payload):
         return self._account_action(external_id, "set-renewal", payload)
 
+    def set_extra_users(self, external_id, **payload):
+        return self._account_action(external_id, "set-extra-users", payload)
+
     def suspend_account(self, external_id, **payload):
         return self._account_action(external_id, "suspend", payload)
 

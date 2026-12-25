@@ -17,6 +17,7 @@ import {
 import BlockOutlinedIcon from '@mui/icons-material/BlockOutlined';
 import CheckCircleOutlineOutlinedIcon from '@mui/icons-material/CheckCircleOutlineOutlined';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import GroupAddOutlinedIcon from '@mui/icons-material/GroupAddOutlined';
 import MoreVertOutlinedIcon from '@mui/icons-material/MoreVertOutlined';
 import RadioButtonUncheckedOutlinedIcon from '@mui/icons-material/RadioButtonUncheckedOutlined';
 import RefreshOutlinedIcon from '@mui/icons-material/RefreshOutlined';
@@ -69,6 +70,7 @@ export default function UserDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [planSheetOpen, setPlanSheetOpen] = useState(false);
   const [extendSheetOpen, setExtendSheetOpen] = useState(false);
+  const [userLimitSheetOpen, setUserLimitSheetOpen] = useState(false);
   const [resetUser, setResetUser] = useState<TenantUser | null>(null);
   const [userMenuAnchor, setUserMenuAnchor] = useState<HTMLElement | null>(null);
   const [userMenuTarget, setUserMenuTarget] = useState<TenantUser | null>(null);
@@ -79,6 +81,8 @@ export default function UserDetailPage() {
   const [selectedPlan, setSelectedPlan] = useState('');
   const [planExpiryDate, setPlanExpiryDate] = useState('');
   const [extendDays, setExtendDays] = useState('7');
+  const [extraUsersInput, setExtraUsersInput] = useState('0');
+  const [extraUsersNotes, setExtraUsersNotes] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [sheetError, setSheetError] = useState<string | null>(null);
 
@@ -348,6 +352,44 @@ export default function UserDetailPage() {
     if (saved) setExtendSheetOpen(false);
   };
 
+  const openUserLimit = () => {
+    if (!tenant) return;
+    setSheetError(null);
+    setExtraUsersInput(String(tenant.subscription?.extra_users ?? 0));
+    setExtraUsersNotes('');
+    setUserLimitSheetOpen(true);
+  };
+
+  const submitUserLimit = async () => {
+    if (!tenant || busy) return;
+    const extraVal = Number(extraUsersInput);
+    if (!Number.isInteger(extraVal) || extraVal < 0 || extraVal > 1000) {
+      setSheetError('Enter a whole number between 0 and 1000.');
+      return;
+    }
+    const base = tenant.plan_detail?.limits?.max_users;
+    const oldExtra = tenant.subscription?.extra_users ?? 0;
+    const oldTotal = base === null || base === undefined ? 'Unlimited' : String(base + oldExtra);
+    const newTotal = base === null || base === undefined ? 'Unlimited' : String(base + extraVal);
+    const ok = await confirm({
+      title: 'Confirm user limit update',
+      scope: scopeLabel,
+      message: `Update extra user seats for ${tenant.name} from +${oldExtra} (${oldTotal} total) to +${extraVal} (${newTotal} total)?`,
+      confirmLabel: 'Confirm',
+    });
+    if (!ok || busy) return;
+    const payload: Record<string, unknown> = { extra_users: extraVal };
+    if (extraUsersNotes.trim()) payload.notes = extraUsersNotes.trim();
+    const saved = await runAction(
+      `/tenants/${tenant.id}/set-extra-users/`,
+      payload,
+      base === null || base === undefined
+        ? `Extra user seats updated to +${extraVal}.`
+        : `${tenant.name} user limit updated to ${newTotal} (${base} plan + ${extraVal} extra).`
+    );
+    if (saved) setUserLimitSheetOpen(false);
+  };
+
   const handleSetUserActive = async (target: TenantUser) => {
     if (!tenant) return;
     const nextActive = !target.is_active;
@@ -427,6 +469,22 @@ export default function UserDetailPage() {
   const planDetail = tenant.plan_detail ?? null;
   const companyUsers = tenant.company_users ?? [];
   const activity = tenant.recent_activity ?? [];
+  const baseMaxUsers = planDetail?.limits?.max_users;
+  const extraUsers = sub?.extra_users ?? 0;
+  const effectiveMaxUsers =
+    baseMaxUsers === null || baseMaxUsers === undefined ? null : baseMaxUsers + extraUsers;
+  const extraUsersNum = Number(extraUsersInput);
+  const extraUsersValid =
+    extraUsersInput.trim() !== '' &&
+    Number.isInteger(extraUsersNum) &&
+    extraUsersNum >= 0 &&
+    extraUsersNum <= 1000;
+  const previewTotalUsers =
+    baseMaxUsers === null || baseMaxUsers === undefined
+      ? null
+      : extraUsersValid
+        ? baseMaxUsers + extraUsersNum
+        : null;
 
   const daysUntil = (iso: string | null | undefined): number | null => {
     if (!iso) return null;
@@ -455,7 +513,11 @@ export default function UserDetailPage() {
       code: p.code,
       name: p.name,
       caption: `${formatCurrency(p.monthly_price, p.currency)}/mo · Users: ${
-        p.limits?.max_users === null || p.limits?.max_users === undefined ? 'Unlimited' : p.limits.max_users
+        p.limits?.max_users === null || p.limits?.max_users === undefined
+          ? 'Unlimited'
+          : extraUsers > 0
+            ? `${p.limits.max_users + extraUsers} (${p.limits.max_users} + ${extraUsers} extra)`
+            : p.limits.max_users
       }`,
       isCurrent: tenant.subscription?.plan_code === p.code && !isTrialSub,
     })),
@@ -593,8 +655,27 @@ export default function UserDetailPage() {
           {planDetail && (
             <AppCard>
               <Stack spacing={1.5}>
-                <Typography variant="subtitle2">Usage limits</Typography>
-                <LimitBar label="Users" used={usage.users_used ?? 0} limit={planDetail.limits?.max_users} />
+                <Stack direction="row" justifyContent="space-between" alignItems="center">
+                  <Typography variant="subtitle2">Usage limits</Typography>
+                  {canManage && (
+                    <Button
+                      size="small"
+                      startIcon={<GroupAddOutlinedIcon fontSize="small" />}
+                      onClick={openUserLimit}
+                    >
+                      User limit
+                    </Button>
+                  )}
+                </Stack>
+                <LimitBar
+                  label={
+                    extraUsers > 0 && baseMaxUsers !== null && baseMaxUsers !== undefined
+                      ? `Users (${baseMaxUsers} plan + ${extraUsers} extra)`
+                      : 'Users'
+                  }
+                  used={usage.users_used ?? 0}
+                  limit={effectiveMaxUsers}
+                />
                 <LimitBar label="Products / items" used={usage.products_used ?? 0} limit={planDetail.limits?.max_products} />
               </Stack>
             </AppCard>
@@ -607,6 +688,18 @@ export default function UserDetailPage() {
                 subtitle="Plan and expiry date in one save"
                 showChevron
                 onClick={openChangePlan}
+              />
+              <ListRow
+                title="Manage user limit"
+                subtitle={
+                  effectiveMaxUsers === null
+                    ? 'Unlimited users on current plan'
+                    : extraUsers > 0
+                      ? `${effectiveMaxUsers} total (${baseMaxUsers} plan + ${extraUsers} extra)`
+                      : `${effectiveMaxUsers} user(s) included — add extra seats`
+                }
+                showChevron
+                onClick={openUserLimit}
               />
               <ListRow
                 title={isTrialSub ? 'Extend trial' : 'Extend'}
@@ -636,6 +729,43 @@ export default function UserDetailPage() {
       {/* COMPANY USERS */}
       {tab === 'users' && (
         <Stack spacing={2}>
+          <AppCard>
+            <Stack spacing={1.5}>
+              <Stack
+                direction={{ xs: 'column', sm: 'row' }}
+                justifyContent="space-between"
+                alignItems={{ xs: 'stretch', sm: 'center' }}
+                spacing={1.25}
+              >
+                <Stack spacing={0.25}>
+                  <Typography variant="subtitle2">Company user limit</Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    {effectiveMaxUsers === null
+                      ? `${usage.users_used ?? companyUsers.length} active/invited · Unlimited`
+                      : extraUsers > 0
+                        ? `${usage.users_used ?? companyUsers.length} of ${effectiveMaxUsers} used (${baseMaxUsers} plan + ${extraUsers} extra)`
+                        : `${usage.users_used ?? companyUsers.length} of ${effectiveMaxUsers} used (${planDetail?.name || sub?.plan_code || 'Plan'} limit)`}
+                  </Typography>
+                </Stack>
+                {canManage && (
+                  <Button
+                    variant="contained"
+                    size="small"
+                    startIcon={<GroupAddOutlinedIcon fontSize="small" />}
+                    onClick={openUserLimit}
+                  >
+                    Increase users
+                  </Button>
+                )}
+              </Stack>
+              <LimitBar
+                label="Seats used"
+                used={usage.users_used ?? companyUsers.length}
+                limit={effectiveMaxUsers}
+              />
+            </Stack>
+          </AppCard>
+
           {companyUsers.length === 0 ? (
             <EmptyStateView
               title="No ERP users yet"
@@ -733,6 +863,15 @@ export default function UserDetailPage() {
         >
           <ListItemIcon><UpdateOutlinedIcon fontSize="small" /></ListItemIcon>
           <ListItemText>{isTrialSub ? 'Extend trial' : 'Extend'}</ListItemText>
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            setTopMenuAnchor(null);
+            openUserLimit();
+          }}
+        >
+          <ListItemIcon><GroupAddOutlinedIcon fontSize="small" /></ListItemIcon>
+          <ListItemText>Manage user limit</ListItemText>
         </MenuItem>
         <MenuItem
           onClick={() => {
@@ -1050,6 +1189,111 @@ export default function UserDetailPage() {
         </Stack>
       </BottomSheet>
 
+      {/* Manage User Limit / Extra Users BottomSheet */}
+      <BottomSheet
+        open={userLimitSheetOpen}
+        onClose={() => {
+          if (!busy) setUserLimitSheetOpen(false);
+        }}
+        title="Manage user limit"
+        subtitle={`${tenant.name} · ${scopeLabel}`}
+        footer={
+          <>
+            <Button variant="outlined" onClick={() => setUserLimitSheetOpen(false)} disabled={busy}>
+              Cancel
+            </Button>
+            <Button
+              variant="contained"
+              onClick={() => void submitUserLimit()}
+              disabled={busy || !extraUsersValid}
+            >
+              {busy ? 'Saving…' : 'Save'}
+            </Button>
+          </>
+        }
+      >
+        <Stack spacing={2}>
+          {sheetError && <Alert severity="error">{sheetError}</Alert>}
+          <Stack spacing={0.75}>
+            <Typography variant="body2">
+              Plan base limit:{' '}
+              <strong>
+                {baseMaxUsers === null || baseMaxUsers === undefined
+                  ? 'Unlimited'
+                  : `${baseMaxUsers} user${baseMaxUsers === 1 ? '' : 's'}`}
+              </strong>{' '}
+              ({planDetail?.name || sub?.plan_code || 'No plan'})
+            </Typography>
+            <Typography variant="body2">
+              Currently used:{' '}
+              <strong>{usage.users_used ?? companyUsers.length}</strong>
+              {effectiveMaxUsers !== null ? ` of ${effectiveMaxUsers} total` : ''}
+            </Typography>
+            <Typography variant="body2">
+              New limit:{' '}
+              <strong>
+                {baseMaxUsers === null || baseMaxUsers === undefined
+                  ? 'Unlimited'
+                  : previewTotalUsers !== null
+                    ? `${previewTotalUsers} user${previewTotalUsers === 1 ? '' : 's'} (${baseMaxUsers} + ${extraUsersNum} extra)`
+                    : '—'}
+              </strong>
+            </Typography>
+          </Stack>
+
+          <Stack spacing={1}>
+            <Typography variant="subtitle2">Quick add extra seats</Typography>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              {[1, 2, 5, 10].map((add) => (
+                <Chip
+                  key={add}
+                  label={`+${add}`}
+                  clickable
+                  disabled={busy}
+                  onClick={() => {
+                    const cur = Number.isInteger(extraUsersNum) && extraUsersNum >= 0 ? extraUsersNum : 0;
+                    setExtraUsersInput(String(Math.min(1000, cur + add)));
+                  }}
+                  variant="outlined"
+                  sx={{ minHeight: { xs: 40, sm: 32 }, fontSize: '0.8125rem' }}
+                />
+              ))}
+              {extraUsers > 0 && (
+                <Chip
+                  label="Reset to 0"
+                  clickable
+                  disabled={busy}
+                  onClick={() => setExtraUsersInput('0')}
+                  color="default"
+                  variant="outlined"
+                  sx={{ minHeight: { xs: 40, sm: 32 }, fontSize: '0.8125rem' }}
+                />
+              )}
+            </Stack>
+            <FormField
+              label="Extra user seats"
+              type="number"
+              inputMode="numeric"
+              value={extraUsersInput}
+              onChange={(e) => setExtraUsersInput(e.target.value)}
+              disabled={busy}
+              error={extraUsersInput !== '' && !extraUsersValid}
+              slotProps={{ htmlInput: { min: 0, max: 1000, step: 1 } }}
+              helperText="Additional paid seats added on top of the plan limit (kept when changing plans)."
+            />
+            <FormField
+              label="Notes (optional)"
+              placeholder="e.g. Paid for 2 extra user seats"
+              value={extraUsersNotes}
+              onChange={(e) => setExtraUsersNotes(e.target.value)}
+              disabled={busy}
+              multiline
+              minRows={2}
+            />
+          </Stack>
+        </Stack>
+      </BottomSheet>
+
       {/* Reset Password BottomSheet */}
       <BottomSheet
         open={Boolean(resetUser)}
@@ -1159,6 +1403,14 @@ function ActivityDiff({
   }
   if ((before?.name || '') !== (after?.name || '')) {
     rows.push({ label: 'Company', value: `${String(before?.name || '—')} → ${String(after?.name || '—')}` });
+  }
+  if (before?.extra_users !== undefined || after?.extra_users !== undefined) {
+    if (Number(before?.extra_users ?? 0) !== Number(after?.extra_users ?? 0)) {
+      rows.push({
+        label: 'Extra users',
+        value: `+${Number(before?.extra_users ?? 0)} → +${Number(after?.extra_users ?? 0)}`,
+      });
+    }
   }
   if (!rows.length) return null;
   return (

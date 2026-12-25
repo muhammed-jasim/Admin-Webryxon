@@ -91,6 +91,7 @@ export interface Subscription {
   trial_end: string | null;
   plan_start: string | null;
   renewal_date: string | null;
+  extra_users: number;
   expiry_date: string | null;
   expiry_status: 'active' | 'expiring' | 'expired';
   days_to_expiry: number | null;

@@ -41,6 +41,9 @@ class BaseProductAdapter:
     def set_renewal(self, external_id, **payload):
         raise NotImplementedError
 
+    def set_extra_users(self, external_id, **payload):
+        raise NotImplementedError
+
     def suspend_account(self, external_id, **payload):
         raise NotImplementedError
 

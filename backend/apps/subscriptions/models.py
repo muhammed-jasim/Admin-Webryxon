@@ -60,6 +60,7 @@ class Subscription(TimestampedModel):
     trial_end = models.DateTimeField(null=True, blank=True)
     plan_start = models.DateTimeField(null=True, blank=True)
     renewal_date = models.DateField(null=True, blank=True)
+    extra_users = models.PositiveIntegerField(default=0)
     cancelled_at = models.DateTimeField(null=True, blank=True)
     notes = models.TextField(blank=True)
     raw = models.JSONField(default=dict, blank=True)

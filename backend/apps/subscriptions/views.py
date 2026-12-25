@@ -26,7 +26,7 @@ from apps.products.services import sync_single_account, upsert_account_users
 from .models import Subscription, Tenant, TenantUser
 from .serializers import SubscriptionSerializer, TenantSerializer, TenantUserSerializer
 
-LIFECYCLE_ACTIONS = {"suspend", "reactivate", "change-plan", "extend-trial", "set-renewal"}
+LIFECYCLE_ACTIONS = {"suspend", "reactivate", "change-plan", "extend-trial", "set-renewal", "set-extra-users"}
 
 
 class TenantFilter(django_filters.FilterSet):
@@ -79,6 +79,7 @@ def _tenant_snapshot(tenant):
         "plan_name": sub.plan.name if (sub and sub.plan) else "",
         "renewal_date": sub.renewal_date.isoformat() if (sub and sub.renewal_date) else "",
         "trial_end": sub.trial_end.isoformat() if (sub and sub.trial_end) else "",
+        "extra_users": int(getattr(sub, "extra_users", 0) or 0) if sub else 0,
     }
 
 
@@ -354,6 +355,19 @@ class TenantViewSet(viewsets.ReadOnlyModelViewSet):
             lambda adapter, p: self._adapter_call(tenant, "set_renewal", p), payload,
         )
 
+    @action(detail=True, methods=["post"], url_path="set-extra-users")
+    def set_extra_users(self, request, pk=None):
+        tenant = self.get_object()
+        serializer = SetExtraUsersSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        payload = {"extra_users": serializer.validated_data["extra_users"]}
+        if serializer.validated_data.get("notes"):
+            payload["notes"] = serializer.validated_data["notes"]
+        return self._write_through(
+            request, tenant, "set_extra_users",
+            lambda adapter, p: self._adapter_call(tenant, "set_extra_users", p), payload,
+        )
+
     @action(detail=False, methods=["post"], url_path="bulk")
     def bulk(self, request):
         serializer = BulkActionSerializer(data=request.data)
@@ -369,6 +383,7 @@ class TenantViewSet(viewsets.ReadOnlyModelViewSet):
             "change-plan": "change_plan",
             "extend-trial": "extend_trial",
             "set-renewal": "set_renewal",
+            "set-extra-users": "set_extra_users",
         }
         results = []
         for tenant_id in ids:
@@ -463,6 +478,11 @@ class ChangePlanSerializer(serializers.Serializer):
 
 class SetRenewalSerializer(serializers.Serializer):
     renewal_date = serializers.DateField(required=False, allow_null=True)
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class SetExtraUsersSerializer(serializers.Serializer):
+    extra_users = serializers.IntegerField(min_value=0, max_value=1000)
     notes = serializers.CharField(required=False, allow_blank=True, default="")
 
 

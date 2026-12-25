@@ -38,6 +38,7 @@ class SubscriptionSerializer(serializers.ModelSerializer):
             "trial_end",
             "plan_start",
             "renewal_date",
+            "extra_users",
             "expiry_date",
             "expiry_status",
             "days_to_expiry",
