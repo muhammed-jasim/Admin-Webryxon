@@ -268,7 +268,7 @@ export default function ServerFormSheet({
             onChange={(e) => setBaseUrl(e.target.value)}
             placeholder={
               adapterKey === 'speak'
-                ? 'https://webryxon-speak-api.onrender.com/api/platform/v1'
+                ? 'https://webryxon-speak.onrender.com/api/platform/v1'
                 : 'https://webryxon-erp.onrender.com/api/platform/v1'
             }
           />

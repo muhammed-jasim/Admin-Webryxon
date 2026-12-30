@@ -19,6 +19,7 @@ from apps.products.adapters.base import ProductUpstreamError
 from apps.products.models import Product
 from apps.products.services import sync_product
 
+DEFAULT_SPEAK_BASE_URL = "https://webryxon-speak.onrender.com/api/platform/v1"
 DEFAULT_SPEAK_TEST_BASE_URL = "http://127.0.0.1:8000/api/platform/v1"
 
 SPEAK_DESCRIPTION = (
@@ -81,7 +82,7 @@ class Command(BaseCommand):
     help = "Create/update the Webryxon Speak Production + Test server entries from env vars."
 
     def add_arguments(self, parser):
-        parser.add_argument("--base-url", default=os.environ.get("SPEAK_BASE_URL", ""))
+        parser.add_argument("--base-url", default=os.environ.get("SPEAK_BASE_URL", "") or DEFAULT_SPEAK_BASE_URL)
         parser.add_argument("--api-key", default=os.environ.get("SPEAK_PLATFORM_API_KEY", ""))
         parser.add_argument(
             "--test-base-url",
