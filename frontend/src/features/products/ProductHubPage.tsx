@@ -42,6 +42,7 @@ import { useConfirm } from '../../components/common/ConfirmDialog';
 import { EmptyStateView, ErrorStateView, LoadingView } from '../../components/common/StateViews';
 import { formatCurrency, formatDate, formatRelative } from '../../utils/format';
 import {
+  getEntityLabels,
   getEnvironmentLabel,
   getShortEnvLabel,
   groupProducts,
@@ -128,6 +129,7 @@ export default function ProductHubPage() {
 
   const groups = useMemo(() => groupProducts(allProducts), [allProducts]);
   const group = useMemo(() => groups.find((g) => g.key === groupKey) ?? null, [groups, groupKey]);
+  const labels = getEntityLabels(group?.adapterKey);
 
   // Ensure storedEnv is valid for this product group
   const activeEnv = useMemo(() => {
@@ -198,7 +200,7 @@ export default function ProductHubPage() {
         }
       }
 
-      // Tenants, Plans, Subscriptions
+      // Tenants, Plans, Subscriptions (always scope per server slug so products never collide)
       if (isSingleServer || coversAllRegistry) {
         const productParam = isSingleServer ? { product: targetSlugs[0] } : {};
         const [tenantsRes, plansRes, subsRes] = await Promise.all([
@@ -227,28 +229,43 @@ export default function ProductHubPage() {
         setPlans(plansRes.data.results ?? []);
         setSubscriptions(subsRes.data.results ?? []);
       } else {
-        const slugSet = new Set(targetSlugs);
-        const [tenantsRes, plansRes, subsRes] = await Promise.all([
-          api.get<Paginated<Tenant>>('/tenants/', {
-            params: {
-              ...(debouncedSearch ? { search: debouncedSearch } : {}),
-              ...(statusFilter ? { status: statusFilter } : {}),
-              ordering: '-external_created_at',
-              page_size: 100,
-            },
-          }),
-          api.get<Paginated<Plan>>('/plans/', { params: { ordering: 'sort_order', page_size: 100 } }),
-          api.get<Paginated<Subscription>>('/subscriptions/', {
-            params: {
-              ...(statusFilter ? { status: statusFilter } : {}),
-              ordering: 'renewal_date',
-              page_size: 100,
-            },
-          }),
+        const [tenantLists, planLists, subLists] = await Promise.all([
+          Promise.all(
+            targetSlugs.map((slug) =>
+              api.get<Paginated<Tenant>>('/tenants/', {
+                params: {
+                  product: slug,
+                  ...(debouncedSearch ? { search: debouncedSearch } : {}),
+                  ...(statusFilter ? { status: statusFilter } : {}),
+                  ordering: '-external_created_at',
+                  page_size: 100,
+                },
+              })
+            )
+          ),
+          Promise.all(
+            targetSlugs.map((slug) =>
+              api.get<Paginated<Plan>>('/plans/', {
+                params: { product: slug, ordering: 'sort_order', page_size: 100 },
+              })
+            )
+          ),
+          Promise.all(
+            targetSlugs.map((slug) =>
+              api.get<Paginated<Subscription>>('/subscriptions/', {
+                params: {
+                  product: slug,
+                  ...(statusFilter ? { status: statusFilter } : {}),
+                  ordering: 'renewal_date',
+                  page_size: 100,
+                },
+              })
+            )
+          ),
         ]);
-        setTenants((tenantsRes.data.results ?? []).filter((t) => slugSet.has(t.product_slug)));
-        setPlans((plansRes.data.results ?? []).filter((p) => slugSet.has(p.product_slug)));
-        setSubscriptions((subsRes.data.results ?? []).filter((s) => slugSet.has(s.product_slug)));
+        setTenants(tenantLists.flatMap((r) => r.data.results ?? []));
+        setPlans(planLists.flatMap((r) => r.data.results ?? []));
+        setSubscriptions(subLists.flatMap((r) => r.data.results ?? []));
       }
     } catch (err) {
       setDataError(extractErrorMessage(err, 'Could not load product data.'));
@@ -268,7 +285,7 @@ export default function ProductHubPage() {
       const sync = (res.data as { sync?: { tenants_upserted?: number; plans_upserted?: number } }).sync;
       dispatch(
         showSnackbar({
-          message: `Synced ${sync?.tenants_upserted ?? 0} companies & ${sync?.plans_upserted ?? 0} plans.`,
+          message: `Synced ${sync?.tenants_upserted ?? 0} ${labels.pluralLower} & ${sync?.plans_upserted ?? 0} plans.`,
           severity: 'success',
         })
       );
@@ -405,7 +422,7 @@ export default function ProductHubPage() {
 
   const sectionOptions = [
     { value: 'overview', label: 'Overview' },
-    { value: 'companies', label: 'Companies', count: tenants.length },
+    { value: 'companies', label: labels.plural, count: tenants.length },
     { value: 'plans', label: 'Plans', count: plans.length },
     { value: 'subscriptions', label: 'Subs', count: subscriptions.length },
   ];
@@ -447,9 +464,20 @@ export default function ProductHubPage() {
                 gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(4, minmax(0, 1fr))' },
               }}
             >
-              <StatTile label="Companies" value={String(stats.total_tenants)} />
-              <StatTile label="Active subs" value={String(stats.active_subscriptions)} />
-              <StatTile label="Trials" value={String(stats.trial_subscriptions)} />
+              <StatTile
+                label={group.adapterKey === 'speak' ? 'Total users' : labels.plural}
+                value={String(stats.total_tenants)}
+              />
+              {group.adapterKey === 'speak' ? (
+                <StatTile label="Active users" value={String(stats.active_tenants)} />
+              ) : (
+                <StatTile label="Active subs" value={String(stats.active_subscriptions)} />
+              )}
+              {group.adapterKey === 'speak' ? (
+                <StatTile label="Active subs" value={String(stats.active_subscriptions)} />
+              ) : (
+                <StatTile label="Trials" value={String(stats.trial_subscriptions)} />
+              )}
               <StatTile label="Est. MRR" value={formatCurrency(Number(stats.mrr) || 0)} />
             </Box>
           )}
@@ -521,7 +549,11 @@ export default function ProductHubPage() {
         <Stack spacing={2}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
             <TextField
-              placeholder="Search company, owner, email…"
+              placeholder={
+                group.adapterKey === 'speak'
+                  ? 'Search name, email, language…'
+                  : 'Search company, owner, email…'
+              }
               value={companySearch}
               onChange={(e) => setCompanySearch(e.target.value)}
               slotProps={{
@@ -555,11 +587,11 @@ export default function ProductHubPage() {
             <LoadingView rows={4} />
           ) : tenants.length === 0 ? (
             <EmptyStateView
-              title="No companies found"
+              title={`No ${labels.pluralLower} found`}
               description={
                 debouncedSearch || statusFilter
                   ? 'Try clearing your search or status filter.'
-                  : 'Sync an environment server to pull companies.'
+                  : `Sync an environment server to pull ${labels.pluralLower}.`
               }
             />
           ) : (
@@ -611,7 +643,7 @@ export default function ProductHubPage() {
                   <ListRow
                     key={plan.id}
                     title={plan.name}
-                    subtitle={`${formatCurrency(plan.monthly_price, plan.currency)}/mo · ${plan.tenants_count} companies`}
+                    subtitle={`${formatCurrency(plan.monthly_price, plan.currency)}/mo · ${plan.tenants_count} ${labels.pluralLower}`}
                     tag={
                       showEnvTags && srv ? (
                         <EnvTag
@@ -724,7 +756,7 @@ export default function ProductHubPage() {
           <ListItemIcon>
             <DownloadOutlinedIcon fontSize="small" />
           </ListItemIcon>
-          <ListItemText>Export companies CSV</ListItemText>
+          <ListItemText>Export {labels.pluralLower} CSV</ListItemText>
         </MenuItem>
         {canEditServer && (
           <MenuItem
@@ -798,7 +830,7 @@ export default function ProductHubPage() {
               <DetailLine label="API URL" value={detailServer.base_url || 'Not configured'} mono />
               <DetailLine label="API key" value={detailServer.has_api_key ? detailServer.api_key_masked : 'Not set'} mono />
               <DetailLine label="Status" value={detailServer.status} />
-              <DetailLine label="Companies" value={String(detailServer.tenants_count)} />
+              <DetailLine label={labels.plural} value={String(detailServer.tenants_count)} />
               <DetailLine label="Active subs" value={String(detailServer.active_subscriptions_count)} />
               <DetailLine label="Plans" value={String(detailServer.plans_count)} />
               <DetailLine label="Last synced" value={formatRelative(detailServer.last_synced_at)} />
@@ -850,6 +882,7 @@ export default function ProductHubPage() {
         onClose={() => setFormOpen(false)}
         server={editingServer}
         defaultNamePrefix={group.name}
+        defaultAdapterKey={group.adapterKey}
         onSaved={() => {
           void loadProducts();
           void loadScopedData();

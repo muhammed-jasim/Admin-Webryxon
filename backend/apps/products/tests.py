@@ -235,3 +235,94 @@ class ERPAdapterSerializationTests(TestCase):
         body = json.loads(captured["data"])
         self.assertEqual(body["renewal_date"], "2027-03-15")
         self.assertEqual(captured["headers"]["Content-Type"], "application/json")
+
+
+class SpeakAdapterTests(TestCase):
+    def setUp(self):
+        self.product = Product.objects.create(
+            name="Webryxon Speak — Test",
+            slug="speak-test",
+            base_url="http://127.0.0.1:8000/api/platform/v1",
+            adapter_key="speak",
+            environment=Product.Environment.TEST,
+        )
+
+    def test_speak_adapter_registered_and_syncs_learner_and_currency(self):
+        from apps.products.adapters import get_adapter
+        from apps.products.adapters.speak import SpeakAdapter
+
+        self.assertIsInstance(get_adapter(self.product), SpeakAdapter)
+
+        speak_payload = {
+            "count": 1,
+            "plans": [
+                {
+                    "id": 1,
+                    "code": "starter-monthly-usd",
+                    "name": "Starter Monthly (USD)",
+                    "currency": "USD",
+                    "monthly_price": "3.00",
+                    "yearly_price": None,
+                    "limits": {"daily_limit_seconds": 3600, "daily_limit_minutes": 60},
+                    "is_active": True,
+                    "features": {"ai_voice_coaching": True},
+                }
+            ],
+            "accounts": [
+                {
+                    "id": 7,
+                    "name": "Meera Learner",
+                    "owner_name": "Meera Learner",
+                    "owner_email": "meera@speak.test",
+                    "country_code": "US",
+                    "currency_code": "USD",
+                    "industry_profile": "Malayalam",
+                    "industry_profile_code": "malayalam",
+                    "industry_subtype": "beginner",
+                    "is_onboarded": True,
+                    "is_active": True,
+                    "usage": {"users_used": 1, "active_users": 1, "seconds_used_today": 120, "daily_limit_seconds": 3600},
+                    "learner_profile": {
+                        "full_name": "Meera Learner",
+                        "email": "meera@speak.test",
+                        "native_language": "malayalam",
+                        "native_language_label": "Malayalam",
+                        "preferred_language_level": "beginner",
+                        "preferred_language_level_label": "Beginner (More Native Language)",
+                        "country": "US",
+                        "daily_goal_minutes": 45,
+                        "onboarding_completed": True,
+                    },
+                    "subscription": {
+                        "plan_code": "starter-monthly-usd",
+                        "plan_name": "Starter Monthly (USD)",
+                        "status": "active",
+                        "renewal_date": "2027-02-01",
+                    },
+                }
+            ],
+        }
+
+        class FakeSpeakAdapter:
+            def list_accounts(self, **filters):
+                return speak_payload
+
+        with patch("apps.products.services.get_adapter", return_value=FakeSpeakAdapter()):
+            counts = sync_product(self.product)
+
+        self.assertEqual(counts["tenants_upserted"], 1)
+        plan = Plan.objects.get(product=self.product, code="starter-monthly-usd")
+        self.assertEqual(plan.currency, "USD")
+        self.assertEqual(plan.monthly_price, Decimal("3.00"))
+
+        tenant = Tenant.objects.get(product=self.product, external_id="7")
+        self.assertEqual(tenant.owner_email, "meera@speak.test")
+        from apps.subscriptions.serializers import TenantSerializer
+
+        data = TenantSerializer(tenant).data
+        self.assertEqual(data["product_adapter_key"], "speak")
+        self.assertEqual(data["learner_profile"]["daily_goal_minutes"], 45)
+
+    def test_seed_speak_product_command_is_idempotent(self):
+        call_command("seed_speak_product", "--slug", "speak-test")
+        self.assertTrue(Product.objects.filter(slug="speak-test", adapter_key="speak").exists())

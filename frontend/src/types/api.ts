@@ -101,11 +101,36 @@ export interface Subscription {
   updated_at: string;
 }
 
+export interface LearnerProfile {
+  full_name: string;
+  email: string;
+  native_language: string;
+  native_language_label?: string;
+  preferred_language_level: string;
+  preferred_language_level_label?: string;
+  country: string;
+  daily_goal_minutes: number;
+  onboarding_completed: boolean;
+  has_password?: boolean;
+  is_active?: boolean;
+  last_login_at?: string | null;
+  date_joined?: string | null;
+}
+
+export interface SpeakRecentSession {
+  id: number;
+  topic: string;
+  topic_label: string;
+  started_at: string | null;
+  duration_seconds: number;
+}
+
 export interface Tenant {
   id: number;
   product: number;
   product_slug: string;
   product_name: string;
+  product_adapter_key?: string;
   external_id: string;
   name: string;
   owner_name: string;
@@ -127,8 +152,13 @@ export interface Tenant {
     active_users?: number;
     pending_invites?: number;
     products_used?: number;
+    seconds_used_today?: number;
+    daily_limit_seconds?: number;
+    total_sessions?: number;
+    total_seconds_practiced?: number;
     [key: string]: unknown;
   };
+  learner_profile?: LearnerProfile | null;
   users_count: number;
   external_created_at: string | null;
   subscription: Subscription | null;
@@ -157,6 +187,7 @@ export interface TenantUser {
 export interface TenantDetail extends Tenant {
   plan_detail?: Plan | null;
   company_users?: TenantUser[];
+  recent_sessions?: SpeakRecentSession[];
   recent_activity?: Array<{
     id: number;
     action: string;

@@ -20,7 +20,7 @@ import { useTopBar } from '../../components/layout/TopBarContext';
 import { AppCard, FabButton, ListRow, StatusBadge } from '../../components/ui';
 import { EmptyStateView, ErrorStateView, LoadingView } from '../../components/common/StateViews';
 import { formatCurrency, formatDate } from '../../utils/format';
-import { groupProducts } from '../../utils/products';
+import { getEntityLabels, groupProducts } from '../../utils/products';
 import ServerFormSheet from '../products/ServerFormSheet';
 import type { DashboardStats, Paginated, Product } from '../../types/api';
 
@@ -125,6 +125,8 @@ export default function DashboardPage() {
                   : group.overallStatus === 'unhealthy'
                     ? 'red'
                     : 'amber';
+              const labels = getEntityLabels(group.adapterKey);
+              const countWord = group.totalTenants === 1 ? labels.singularLower : labels.pluralLower;
               return (
                 <AppCard
                   key={group.key}
@@ -139,8 +141,7 @@ export default function DashboardPage() {
                       <StatusBadge tone={tone} label={group.statusLabel} withDot />
                     </Stack>
                     <Typography variant="body2" color="text.secondary" noWrap>
-                      {group.summaryText}
-                      {group.totalTenants > 0 ? ` · ${group.totalTenants} companies` : ''}
+                      {group.summaryText} · {group.totalTenants} {countWord}
                     </Typography>
                   </Stack>
                 </AppCard>
@@ -163,7 +164,7 @@ export default function DashboardPage() {
               gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', md: 'repeat(4, minmax(0, 1fr))' },
             }}
           >
-            <MetricTile label="Companies" value={String(stats.total_tenants)} hint={`${stats.active_tenants} active`} />
+            <MetricTile label="Accounts" value={String(stats.total_tenants)} hint={`${stats.active_tenants} active`} />
             <MetricTile label="Active subs" value={String(stats.active_subscriptions)} hint={`${stats.trial_subscriptions} on trial`} />
             <MetricTile label="New (7d)" value={String(stats.new_signups.last_7d)} hint={`${stats.new_signups.last_30d} in 30d`} />
             <MetricTile label="Est. MRR" value={formatCurrency(Number(stats.mrr) || 0)} hint="Active plans" />

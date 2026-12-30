@@ -5,6 +5,7 @@ import {
   ButtonBase,
   Chip,
   Divider,
+  FormControlLabel,
   IconButton,
   LinearProgress,
   ListItemIcon,
@@ -12,6 +13,7 @@ import {
   Menu,
   MenuItem,
   Stack,
+  Switch,
   Typography,
 } from '@mui/material';
 import BlockOutlinedIcon from '@mui/icons-material/BlockOutlined';
@@ -43,8 +45,40 @@ import { EmptyStateView, ErrorStateView, LoadingView } from '../../components/co
 import { formatCurrency, formatDate, formatDateTime, formatRelative, prettyStatus } from '../../utils/format';
 import { addDaysISO, addMonthsISO, expiryDateOf, todayISO } from '../../utils/expiry';
 import { ExpiryBadge, daysLeftLabel } from './UsersPage';
-import { getEnvironmentLabel, getProductBaseName } from '../../utils/products';
+import { getEnvironmentLabel, getProductBaseName, isSpeakAdapter } from '../../utils/products';
 import type { Paginated, Plan, Product, TenantDetail, TenantUser } from '../../types/api';
+
+const SPEAK_LANGUAGES = [
+  { value: 'malayalam', label: 'Malayalam' },
+  { value: 'hindi', label: 'Hindi' },
+  { value: 'tamil', label: 'Tamil' },
+  { value: 'telugu', label: 'Telugu' },
+  { value: 'kannada', label: 'Kannada' },
+  { value: 'bengali', label: 'Bengali' },
+  { value: 'arabic', label: 'Arabic' },
+  { value: 'spanish', label: 'Spanish' },
+  { value: 'portuguese', label: 'Portuguese' },
+  { value: 'indonesian', label: 'Indonesian' },
+  { value: 'vietnamese', label: 'Vietnamese' },
+  { value: 'english', label: 'English Only' },
+];
+
+const SPEAK_LEVELS = [
+  { value: 'beginner', label: 'Beginner (More Native Language)' },
+  { value: 'intermediate', label: 'Intermediate (Balanced)' },
+  { value: 'advanced', label: 'Advanced (Mostly English)' },
+];
+
+function formatDuration(seconds: number | null | undefined): string {
+  const total = Math.max(0, Math.round(Number(seconds) || 0));
+  if (total < 60) return `${total}s`;
+  const mins = Math.floor(total / 60);
+  const rem = total % 60;
+  if (mins < 60) return rem ? `${mins}m ${rem}s` : `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins ? `${hrs}h ${remMins}m` : `${hrs}h`;
+}
 
 type DetailTab = 'overview' | 'billing' | 'users' | 'activity';
 
@@ -78,6 +112,16 @@ export default function UserDetailPage() {
 
   // Forms
   const [editForm, setEditForm] = useState<Record<string, string>>({});
+  const [speakEditForm, setSpeakEditForm] = useState({
+    full_name: '',
+    email: '',
+    native_language: 'malayalam',
+    preferred_language_level: 'beginner',
+    country: 'IN',
+    daily_goal_minutes: '60',
+    onboarding_completed: false,
+    is_active: true,
+  });
   const [selectedPlan, setSelectedPlan] = useState('');
   const [planExpiryDate, setPlanExpiryDate] = useState('');
   const [extendDays, setExtendDays] = useState('7');
@@ -102,6 +146,17 @@ export default function UserDetailPage() {
       owner_name: data.owner_name || '',
       owner_email: data.owner_email || '',
       owner_phone: data.owner_phone || '',
+    });
+    const lp = data.learner_profile;
+    setSpeakEditForm({
+      full_name: lp?.full_name ?? data.owner_name ?? data.name ?? '',
+      email: lp?.email ?? data.owner_email ?? '',
+      native_language: lp?.native_language ?? data.industry_profile_code ?? 'malayalam',
+      preferred_language_level: lp?.preferred_language_level ?? data.industry_subtype ?? 'beginner',
+      country: lp?.country ?? data.country_code ?? 'IN',
+      daily_goal_minutes: String(lp?.daily_goal_minutes ?? 60),
+      onboarding_completed: lp?.onboarding_completed ?? data.is_onboarded,
+      is_active: lp?.is_active ?? data.is_active,
     });
   }, []);
 
@@ -148,6 +203,7 @@ export default function UserDetailPage() {
     ? getEnvironmentLabel(server.environment, server.base_url)
     : tenant?.product_slug || '';
   const scopeLabel = `${productBase} · ${envLabel}`;
+  const isSpeak = isSpeakAdapter(tenant?.product_adapter_key || server?.adapter_key);
 
   const handleRefresh = useCallback(async () => {
     if (!tenant) return;
@@ -168,7 +224,7 @@ export default function UserDetailPage() {
       <Stack direction="row" spacing={0.25}>
         {canManage && tenant && (
           <IconButton
-            aria-label="Refresh from ERP"
+            aria-label={isSpeak ? 'Refresh from Speak' : 'Refresh from ERP'}
             onClick={() => void handleRefresh()}
             disabled={refreshing || busy}
           >
@@ -176,17 +232,20 @@ export default function UserDetailPage() {
           </IconButton>
         )}
         {canManage && tenant && (
-          <IconButton aria-label="Company actions" onClick={(e) => setTopMenuAnchor(e.currentTarget)}>
+          <IconButton
+            aria-label={isSpeak ? 'User actions' : 'Company actions'}
+            onClick={(e) => setTopMenuAnchor(e.currentTarget)}
+          >
             <MoreVertOutlinedIcon />
           </IconButton>
         )}
       </Stack>
     ),
-    [canManage, tenant, handleRefresh, refreshing, busy]
+    [canManage, tenant, handleRefresh, refreshing, busy, isSpeak]
   );
 
   useTopBar({
-    title: tenant?.name || 'Company',
+    title: tenant?.name || (isSpeak ? 'User' : 'Company'),
     subtitle: tenant ? scopeLabel : undefined,
     rightAction: topRightAction,
   });
@@ -241,6 +300,34 @@ export default function UserDetailPage() {
     setBusy(true);
     setSheetError(null);
     try {
+      if (isSpeak) {
+        const goalNum = Math.trunc(Number(speakEditForm.daily_goal_minutes));
+        if (!Number.isFinite(goalNum) || goalNum < 5 || goalNum > 180) {
+          setSheetError('Daily goal must be between 5 and 180 minutes.');
+          setBusy(false);
+          return;
+        }
+        const country = speakEditForm.country.trim().toUpperCase();
+        if (country.length !== 2) {
+          setSheetError('Country must be a 2-letter ISO code (e.g. IN, US).');
+          setBusy(false);
+          return;
+        }
+        const res = await api.post<TenantDetail>(`/tenants/${tenant.id}/update-profile/`, {
+          full_name: speakEditForm.full_name.trim(),
+          email: speakEditForm.email.trim(),
+          native_language: speakEditForm.native_language,
+          preferred_language_level: speakEditForm.preferred_language_level,
+          country,
+          daily_goal_minutes: goalNum,
+          onboarding_completed: speakEditForm.onboarding_completed,
+          is_active: speakEditForm.is_active,
+        });
+        applyTenant(res.data);
+        setEditOpen(false);
+        dispatch(showSnackbar({ message: 'User updated.', severity: 'success' }));
+        return;
+      }
       const payload: Record<string, string> = {};
       for (const [key, value] of Object.entries(editForm)) {
         const trimmed = (value || '').trim();
@@ -275,9 +362,9 @@ export default function UserDetailPage() {
   const openChangePlan = () => {
     if (!tenant) return;
     setSheetError(null);
-    // Pre-select the current plan (Trial pseudo-option when trialing); keep a
-    // still-valid expiry, otherwise (expired company) default to today.
-    const isTrial = tenant.subscription?.status === 'trial';
+    // Pre-select the current plan (Trial pseudo-option when trialing on ERP); keep a
+    // still-valid expiry, otherwise default to today.
+    const isTrial = !isSpeak && tenant.subscription?.status === 'trial';
     setSelectedPlan(isTrial ? TRIAL_OPTION : tenant.subscription?.plan_code || plans[0]?.code || '');
     const cur = currentExpiryISO();
     setPlanExpiryDate(cur && cur >= todayISO() ? cur : todayISO());
@@ -503,24 +590,41 @@ export default function UserDetailPage() {
   const extNewEnd =
     Number.isInteger(extDaysNum) && extDaysNum > 0 ? addDaysISO(extBase, extDaysNum) : '';
   const planOptions = [
-    {
-      code: '__trial__',
-      name: 'Trial',
-      caption: isTrialSub ? 'Free trial access' : 'Switch to trial access',
-      isCurrent: isTrialSub,
-    },
-    ...plans.map((p) => ({
-      code: p.code,
-      name: p.name,
-      caption: `${formatCurrency(p.monthly_price, p.currency)}/mo · Users: ${
-        p.limits?.max_users === null || p.limits?.max_users === undefined
-          ? 'Unlimited'
-          : extraUsers > 0
-            ? `${p.limits.max_users + extraUsers} (${p.limits.max_users} + ${extraUsers} extra)`
-            : p.limits.max_users
-      }`,
-      isCurrent: tenant.subscription?.plan_code === p.code && !isTrialSub,
-    })),
+    ...(!isSpeak
+      ? [
+          {
+            code: '__trial__',
+            name: 'Trial',
+            caption: isTrialSub ? 'Free trial access' : 'Switch to trial access',
+            isCurrent: isTrialSub,
+          },
+        ]
+      : []),
+    ...plans.map((p) => {
+      const priceText =
+        p.monthly_price !== null
+          ? `${formatCurrency(p.monthly_price, p.currency)}/mo`
+          : p.yearly_price !== null
+            ? `${formatCurrency(p.yearly_price, p.currency)}/yr`
+            : 'Custom';
+      const caption = isSpeak
+        ? `${priceText}${
+            p.limits?.daily_limit_minutes ? ` · ${p.limits.daily_limit_minutes} min/day` : ''
+          }`
+        : `${formatCurrency(p.monthly_price, p.currency)}/mo · Users: ${
+            p.limits?.max_users === null || p.limits?.max_users === undefined
+              ? 'Unlimited'
+              : extraUsers > 0
+                ? `${p.limits.max_users + extraUsers} (${p.limits.max_users} + ${extraUsers} extra)`
+                : p.limits.max_users
+          }`;
+      return {
+        code: p.code,
+        name: p.name,
+        caption,
+        isCurrent: tenant.subscription?.plan_code === p.code && !isTrialSub,
+      };
+    }),
   ];
 
   const summaryHint =
@@ -581,14 +685,14 @@ export default function UserDetailPage() {
       </AppCard>
 
       <SegmentedControl
-        ariaLabel="Company sections"
+        ariaLabel={isSpeak ? 'User sections' : 'Company sections'}
         fullWidth
         value={tab}
         onChange={(v) => setTab(v as DetailTab)}
         options={[
           { value: 'overview', label: 'Overview' },
-          { value: 'billing', label: 'Billing' },
-          { value: 'users', label: 'Users', count: companyUsers.length },
+          { value: 'billing', label: isSpeak ? 'Plan' : 'Billing' },
+          { value: 'users', label: isSpeak ? 'Access' : 'Users', count: companyUsers.length },
           { value: 'activity', label: 'Log' },
         ]}
       />
@@ -596,22 +700,79 @@ export default function UserDetailPage() {
       {/* OVERVIEW */}
       {tab === 'overview' && (
         <Stack spacing={2}>
-          <AppCard padding={0}>
-            <ListRow title="Owner" subtitle={tenant.owner_name || '—'} />
-            <ListRow title="Email" subtitle={tenant.owner_email || '—'} />
-            <ListRow title="Phone" subtitle={tenant.owner_phone || tenant.phone || '—'} />
-            <ListRow
-              title="Industry"
-              subtitle={tenant.industry_profile || tenant.industry_profile_code || '—'}
-            />
-            <ListRow
-              title="Full business profile"
-              subtitle="Address, tax ID, currency, onboarding status"
-              showChevron
-              divider={false}
-              onClick={() => setProfileSheetOpen(true)}
-            />
-          </AppCard>
+          {isSpeak ? (
+            <>
+              <AppCard padding={0}>
+                <ListRow title="Full name" subtitle={tenant.learner_profile?.full_name || tenant.owner_name || '—'} />
+                <ListRow title="Email" subtitle={tenant.learner_profile?.email || tenant.owner_email || '—'} />
+                <ListRow
+                  title="Native language"
+                  subtitle={tenant.learner_profile?.native_language_label || tenant.industry_profile || '—'}
+                />
+                <ListRow
+                  title="Language level"
+                  subtitle={
+                    tenant.learner_profile?.preferred_language_level_label ||
+                    prettyStatus(tenant.industry_subtype || '') ||
+                    '—'
+                  }
+                />
+                <ListRow title="Country" subtitle={tenant.learner_profile?.country || tenant.country_code || '—'} />
+                <ListRow
+                  title="Daily goal"
+                  subtitle={`${tenant.learner_profile?.daily_goal_minutes ?? 60} min/day`}
+                />
+                <ListRow
+                  title="Onboarding"
+                  subtitle={
+                    (tenant.learner_profile?.onboarding_completed ?? tenant.is_onboarded)
+                      ? 'Completed'
+                      : 'Pending'
+                  }
+                />
+                <ListRow
+                  title="Practice summary"
+                  subtitle={`${Number(usage.total_sessions || 0)} sessions · ${formatDuration(
+                    Number(usage.total_seconds_practiced || 0)
+                  )} total · ${formatDuration(Number(usage.seconds_used_today || 0))} today`}
+                  divider={false}
+                />
+              </AppCard>
+              {(tenant.recent_sessions ?? []).length > 0 && (
+                <Stack spacing={1}>
+                  <Typography variant="subtitle1">Recent practice sessions</Typography>
+                  <AppCard padding={0}>
+                    {(tenant.recent_sessions ?? []).map((session, idx, arr) => (
+                      <ListRow
+                        key={session.id}
+                        title={session.topic_label || prettyStatus(session.topic)}
+                        subtitle={session.started_at ? formatDateTime(session.started_at) : '—'}
+                        badge={<Typography variant="caption" color="text.secondary">{formatDuration(session.duration_seconds)}</Typography>}
+                        divider={idx < arr.length - 1}
+                      />
+                    ))}
+                  </AppCard>
+                </Stack>
+              )}
+            </>
+          ) : (
+            <AppCard padding={0}>
+              <ListRow title="Owner" subtitle={tenant.owner_name || '—'} />
+              <ListRow title="Email" subtitle={tenant.owner_email || '—'} />
+              <ListRow title="Phone" subtitle={tenant.owner_phone || tenant.phone || '—'} />
+              <ListRow
+                title="Industry"
+                subtitle={tenant.industry_profile || tenant.industry_profile_code || '—'}
+              />
+              <ListRow
+                title="Full business profile"
+                subtitle="Address, tax ID, currency, onboarding status"
+                showChevron
+                divider={false}
+                onClick={() => setProfileSheetOpen(true)}
+              />
+            </AppCard>
+          )}
         </Stack>
       )}
 
@@ -652,33 +813,56 @@ export default function UserDetailPage() {
             />
           </AppCard>
 
-          {planDetail && (
+          {isSpeak ? (
             <AppCard>
               <Stack spacing={1.5}>
-                <Stack direction="row" justifyContent="space-between" alignItems="center">
-                  <Typography variant="subtitle2">Usage limits</Typography>
-                  {canManage && (
-                    <Button
-                      size="small"
-                      startIcon={<GroupAddOutlinedIcon fontSize="small" />}
-                      onClick={openUserLimit}
-                    >
-                      User limit
-                    </Button>
-                  )}
-                </Stack>
+                <Typography variant="subtitle2">Today&apos;s practice usage</Typography>
                 <LimitBar
-                  label={
-                    extraUsers > 0 && baseMaxUsers !== null && baseMaxUsers !== undefined
-                      ? `Users (${baseMaxUsers} plan + ${extraUsers} extra)`
-                      : 'Users'
+                  label="Minutes used today"
+                  used={Math.round(Number(usage.seconds_used_today || 0) / 60)}
+                  limit={
+                    Number(usage.daily_limit_seconds || planDetail?.limits?.daily_limit_seconds || 0) > 0
+                      ? Math.round(
+                          Number(usage.daily_limit_seconds || planDetail?.limits?.daily_limit_seconds || 0) / 60
+                        )
+                      : 0
                   }
-                  used={usage.users_used ?? 0}
-                  limit={effectiveMaxUsers}
                 />
-                <LimitBar label="Products / items" used={usage.products_used ?? 0} limit={planDetail.limits?.max_products} />
+                <Typography variant="caption" color="text.secondary">
+                  Total sessions: {Number(usage.total_sessions || 0)} · Total practiced:{' '}
+                  {formatDuration(Number(usage.total_seconds_practiced || 0))}
+                </Typography>
               </Stack>
             </AppCard>
+          ) : (
+            planDetail && (
+              <AppCard>
+                <Stack spacing={1.5}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="center">
+                    <Typography variant="subtitle2">Usage limits</Typography>
+                    {canManage && (
+                      <Button
+                        size="small"
+                        startIcon={<GroupAddOutlinedIcon fontSize="small" />}
+                        onClick={openUserLimit}
+                      >
+                        User limit
+                      </Button>
+                    )}
+                  </Stack>
+                  <LimitBar
+                    label={
+                      extraUsers > 0 && baseMaxUsers !== null && baseMaxUsers !== undefined
+                        ? `Users (${baseMaxUsers} plan + ${extraUsers} extra)`
+                        : 'Users'
+                    }
+                    used={usage.users_used ?? 0}
+                    limit={effectiveMaxUsers}
+                  />
+                  <LimitBar label="Products / items" used={usage.products_used ?? 0} limit={planDetail.limits?.max_products} />
+                </Stack>
+              </AppCard>
+            )
           )}
 
           {canManage ? (
@@ -689,18 +873,20 @@ export default function UserDetailPage() {
                 showChevron
                 onClick={openChangePlan}
               />
-              <ListRow
-                title="Manage user limit"
-                subtitle={
-                  effectiveMaxUsers === null
-                    ? 'Unlimited users on current plan'
-                    : extraUsers > 0
-                      ? `${effectiveMaxUsers} total (${baseMaxUsers} plan + ${extraUsers} extra)`
-                      : `${effectiveMaxUsers} user(s) included — add extra seats`
-                }
-                showChevron
-                onClick={openUserLimit}
-              />
+              {!isSpeak && (
+                <ListRow
+                  title="Manage user limit"
+                  subtitle={
+                    effectiveMaxUsers === null
+                      ? 'Unlimited users on current plan'
+                      : extraUsers > 0
+                        ? `${effectiveMaxUsers} total (${baseMaxUsers} plan + ${extraUsers} extra)`
+                        : `${effectiveMaxUsers} user(s) included — add extra seats`
+                  }
+                  showChevron
+                  onClick={openUserLimit}
+                />
+              )}
               <ListRow
                 title={isTrialSub ? 'Extend trial' : 'Extend'}
                 subtitle={isTrialSub ? 'Add extra trial days' : 'Add days to the current plan'}
@@ -709,7 +895,15 @@ export default function UserDetailPage() {
               />
               <ListRow
                 title={suspended ? 'Reactivate account' : 'Suspend account'}
-                subtitle={suspended ? 'Restore company access' : 'Block writes in the product'}
+                subtitle={
+                  suspended
+                    ? isSpeak
+                      ? 'Restore learner sign-in access'
+                      : 'Restore company access'
+                    : isSpeak
+                      ? 'Disable learner sign-in access'
+                      : 'Block writes in the product'
+                }
                 badge={
                   <StatusBadge
                     tone={suspended ? 'green' : 'red'}
@@ -726,49 +920,51 @@ export default function UserDetailPage() {
         </Stack>
       )}
 
-      {/* COMPANY USERS */}
+      {/* COMPANY USERS / SPEAK ACCESS */}
       {tab === 'users' && (
         <Stack spacing={2}>
-          <AppCard>
-            <Stack spacing={1.5}>
-              <Stack
-                direction={{ xs: 'column', sm: 'row' }}
-                justifyContent="space-between"
-                alignItems={{ xs: 'stretch', sm: 'center' }}
-                spacing={1.25}
-              >
-                <Stack spacing={0.25}>
-                  <Typography variant="subtitle2">Company user limit</Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    {effectiveMaxUsers === null
-                      ? `${usage.users_used ?? companyUsers.length} active/invited · Unlimited`
-                      : extraUsers > 0
-                        ? `${usage.users_used ?? companyUsers.length} of ${effectiveMaxUsers} used (${baseMaxUsers} plan + ${extraUsers} extra)`
-                        : `${usage.users_used ?? companyUsers.length} of ${effectiveMaxUsers} used (${planDetail?.name || sub?.plan_code || 'Plan'} limit)`}
-                  </Typography>
+          {!isSpeak && (
+            <AppCard>
+              <Stack spacing={1.5}>
+                <Stack
+                  direction={{ xs: 'column', sm: 'row' }}
+                  justifyContent="space-between"
+                  alignItems={{ xs: 'stretch', sm: 'center' }}
+                  spacing={1.25}
+                >
+                  <Stack spacing={0.25}>
+                    <Typography variant="subtitle2">Company user limit</Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      {effectiveMaxUsers === null
+                        ? `${usage.users_used ?? companyUsers.length} active/invited · Unlimited`
+                        : extraUsers > 0
+                          ? `${usage.users_used ?? companyUsers.length} of ${effectiveMaxUsers} used (${baseMaxUsers} plan + ${extraUsers} extra)`
+                          : `${usage.users_used ?? companyUsers.length} of ${effectiveMaxUsers} used (${planDetail?.name || sub?.plan_code || 'Plan'} limit)`}
+                    </Typography>
+                  </Stack>
+                  {canManage && (
+                    <Button
+                      variant="contained"
+                      size="small"
+                      startIcon={<GroupAddOutlinedIcon fontSize="small" />}
+                      onClick={openUserLimit}
+                    >
+                      Increase users
+                    </Button>
+                  )}
                 </Stack>
-                {canManage && (
-                  <Button
-                    variant="contained"
-                    size="small"
-                    startIcon={<GroupAddOutlinedIcon fontSize="small" />}
-                    onClick={openUserLimit}
-                  >
-                    Increase users
-                  </Button>
-                )}
+                <LimitBar
+                  label="Seats used"
+                  used={usage.users_used ?? companyUsers.length}
+                  limit={effectiveMaxUsers}
+                />
               </Stack>
-              <LimitBar
-                label="Seats used"
-                used={usage.users_used ?? companyUsers.length}
-                limit={effectiveMaxUsers}
-              />
-            </Stack>
-          </AppCard>
+            </AppCard>
+          )}
 
           {companyUsers.length === 0 ? (
             <EmptyStateView
-              title="No ERP users yet"
+              title={isSpeak ? 'No access record synced yet' : 'No ERP users yet'}
               description={canManage ? 'Tap Refresh in the top bar to pull users live.' : undefined}
             />
           ) : (
@@ -844,7 +1040,7 @@ export default function UserDetailPage() {
           }}
         >
           <ListItemIcon><EditOutlinedIcon fontSize="small" /></ListItemIcon>
-          <ListItemText>Edit company</ListItemText>
+          <ListItemText>{isSpeak ? 'Edit user' : 'Edit company'}</ListItemText>
         </MenuItem>
         <MenuItem
           onClick={() => {
@@ -864,15 +1060,17 @@ export default function UserDetailPage() {
           <ListItemIcon><UpdateOutlinedIcon fontSize="small" /></ListItemIcon>
           <ListItemText>{isTrialSub ? 'Extend trial' : 'Extend'}</ListItemText>
         </MenuItem>
-        <MenuItem
-          onClick={() => {
-            setTopMenuAnchor(null);
-            openUserLimit();
-          }}
-        >
-          <ListItemIcon><GroupAddOutlinedIcon fontSize="small" /></ListItemIcon>
-          <ListItemText>Manage user limit</ListItemText>
-        </MenuItem>
+        {!isSpeak && (
+          <MenuItem
+            onClick={() => {
+              setTopMenuAnchor(null);
+              openUserLimit();
+            }}
+          >
+            <ListItemIcon><GroupAddOutlinedIcon fontSize="small" /></ListItemIcon>
+            <ListItemText>Manage user limit</ListItemText>
+          </MenuItem>
+        )}
         <MenuItem
           onClick={() => {
             setTopMenuAnchor(null);
@@ -958,11 +1156,11 @@ export default function UserDetailPage() {
         </Stack>
       </BottomSheet>
 
-      {/* Edit Company BottomSheet with Sticky Save/Cancel */}
+      {/* Edit Company / Speak User BottomSheet with Sticky Save/Cancel */}
       <BottomSheet
         open={editOpen}
         onClose={() => setEditOpen(false)}
-        title="Edit company"
+        title={isSpeak ? 'Edit user' : 'Edit company'}
         subtitle={scopeLabel}
         footer={
           <>
@@ -976,29 +1174,124 @@ export default function UserDetailPage() {
         }
       >
         <form id="edit-company-form" onSubmit={handleEditSave}>
-          <Stack spacing={2}>
-            {sheetError && <Alert severity="error">{sheetError}</Alert>}
-            <FormField label="Company name" value={editForm.name || ''} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} required />
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-              <FormField label="Company phone" type="tel" inputMode="tel" value={editForm.phone || ''} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} />
-              <FormField label="Tax number" value={editForm.tax_number || ''} onChange={(e) => setEditForm({ ...editForm, tax_number: e.target.value })} />
+          {isSpeak ? (
+            <Stack spacing={2}>
+              {sheetError && <Alert severity="error">{sheetError}</Alert>}
+              <FormField
+                label="Full name"
+                value={speakEditForm.full_name}
+                onChange={(e) => setSpeakEditForm({ ...speakEditForm, full_name: e.target.value })}
+              />
+              <FormField
+                label="Email"
+                type="email"
+                inputMode="email"
+                value={speakEditForm.email}
+                onChange={(e) => setSpeakEditForm({ ...speakEditForm, email: e.target.value })}
+                required
+              />
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                <FormField
+                  select
+                  label="Native language"
+                  value={speakEditForm.native_language}
+                  onChange={(e) =>
+                    setSpeakEditForm({ ...speakEditForm, native_language: e.target.value })
+                  }
+                >
+                  {SPEAK_LANGUAGES.map((lang) => (
+                    <MenuItem key={lang.value} value={lang.value}>
+                      {lang.label}
+                    </MenuItem>
+                  ))}
+                </FormField>
+                <FormField
+                  select
+                  label="Language level"
+                  value={speakEditForm.preferred_language_level}
+                  onChange={(e) =>
+                    setSpeakEditForm({ ...speakEditForm, preferred_language_level: e.target.value })
+                  }
+                >
+                  {SPEAK_LEVELS.map((lvl) => (
+                    <MenuItem key={lvl.value} value={lvl.value}>
+                      {lvl.label}
+                    </MenuItem>
+                  ))}
+                </FormField>
+              </Stack>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                <FormField
+                  label="Country code (ISO)"
+                  value={speakEditForm.country}
+                  onChange={(e) =>
+                    setSpeakEditForm({ ...speakEditForm, country: e.target.value.toUpperCase().slice(0, 2) })
+                  }
+                  placeholder="IN"
+                  helperText="Determines INR vs USD pricing"
+                />
+                <FormField
+                  label="Daily goal (minutes)"
+                  type="number"
+                  inputMode="numeric"
+                  value={speakEditForm.daily_goal_minutes}
+                  onChange={(e) =>
+                    setSpeakEditForm({ ...speakEditForm, daily_goal_minutes: e.target.value })
+                  }
+                  slotProps={{ htmlInput: { min: 5, max: 180 } }}
+                  helperText="Between 5 and 180"
+                />
+              </Stack>
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={speakEditForm.onboarding_completed}
+                    onChange={(e) =>
+                      setSpeakEditForm({ ...speakEditForm, onboarding_completed: e.target.checked })
+                    }
+                  />
+                }
+                label="Onboarding completed"
+                sx={{ minHeight: 44 }}
+              />
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={speakEditForm.is_active}
+                    onChange={(e) =>
+                      setSpeakEditForm({ ...speakEditForm, is_active: e.target.checked })
+                    }
+                  />
+                }
+                label="Account active (can sign in)"
+                sx={{ minHeight: 44 }}
+              />
             </Stack>
-            <FormField label="Address" value={editForm.address || ''} onChange={(e) => setEditForm({ ...editForm, address: e.target.value })} multiline minRows={2} />
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-              <FormField label="State" value={editForm.state || ''} onChange={(e) => setEditForm({ ...editForm, state: e.target.value })} />
-              <FormField label="Country code" value={editForm.country_code || ''} onChange={(e) => setEditForm({ ...editForm, country_code: e.target.value })} />
-              <FormField label="Currency" value={editForm.currency_code || ''} onChange={(e) => setEditForm({ ...editForm, currency_code: e.target.value })} />
+          ) : (
+            <Stack spacing={2}>
+              {sheetError && <Alert severity="error">{sheetError}</Alert>}
+              <FormField label="Company name" value={editForm.name || ''} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} required />
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                <FormField label="Company phone" type="tel" inputMode="tel" value={editForm.phone || ''} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} />
+                <FormField label="Tax number" value={editForm.tax_number || ''} onChange={(e) => setEditForm({ ...editForm, tax_number: e.target.value })} />
+              </Stack>
+              <FormField label="Address" value={editForm.address || ''} onChange={(e) => setEditForm({ ...editForm, address: e.target.value })} multiline minRows={2} />
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                <FormField label="State" value={editForm.state || ''} onChange={(e) => setEditForm({ ...editForm, state: e.target.value })} />
+                <FormField label="Country code" value={editForm.country_code || ''} onChange={(e) => setEditForm({ ...editForm, country_code: e.target.value })} />
+                <FormField label="Currency" value={editForm.currency_code || ''} onChange={(e) => setEditForm({ ...editForm, currency_code: e.target.value })} />
+              </Stack>
+              <FormField label="Owner name" value={editForm.owner_name || ''} onChange={(e) => setEditForm({ ...editForm, owner_name: e.target.value })} />
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                <FormField label="Owner email" type="email" inputMode="email" value={editForm.owner_email || ''} onChange={(e) => setEditForm({ ...editForm, owner_email: e.target.value })} />
+                <FormField label="Owner phone" type="tel" inputMode="tel" value={editForm.owner_phone || ''} onChange={(e) => setEditForm({ ...editForm, owner_phone: e.target.value })} />
+              </Stack>
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                <FormField label="Industry code" value={editForm.industry_profile_code || ''} onChange={(e) => setEditForm({ ...editForm, industry_profile_code: e.target.value })} />
+                <FormField label="Industry subtype" value={editForm.industry_subtype || ''} onChange={(e) => setEditForm({ ...editForm, industry_subtype: e.target.value })} />
+              </Stack>
             </Stack>
-            <FormField label="Owner name" value={editForm.owner_name || ''} onChange={(e) => setEditForm({ ...editForm, owner_name: e.target.value })} />
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-              <FormField label="Owner email" type="email" inputMode="email" value={editForm.owner_email || ''} onChange={(e) => setEditForm({ ...editForm, owner_email: e.target.value })} />
-              <FormField label="Owner phone" type="tel" inputMode="tel" value={editForm.owner_phone || ''} onChange={(e) => setEditForm({ ...editForm, owner_phone: e.target.value })} />
-            </Stack>
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-              <FormField label="Industry code" value={editForm.industry_profile_code || ''} onChange={(e) => setEditForm({ ...editForm, industry_profile_code: e.target.value })} />
-              <FormField label="Industry subtype" value={editForm.industry_subtype || ''} onChange={(e) => setEditForm({ ...editForm, industry_subtype: e.target.value })} />
-            </Stack>
-          </Stack>
+          )}
         </form>
       </BottomSheet>
 

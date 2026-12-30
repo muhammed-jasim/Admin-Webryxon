@@ -26,7 +26,7 @@ import { useTopBar } from '../../components/layout/TopBarContext';
 import { AppCard, FabButton, ListRow, StatusBadge } from '../../components/ui';
 import { EmptyStateView, ErrorStateView, LoadingView } from '../../components/common/StateViews';
 import { formatRelative } from '../../utils/format';
-import { getEnvironmentLabel, groupProducts, hostOf } from '../../utils/products';
+import { getEntityLabels, getEnvironmentLabel, groupProducts, hostOf } from '../../utils/products';
 import ServerFormSheet from './ServerFormSheet';
 import type { Paginated, Product } from '../../types/api';
 
@@ -149,7 +149,9 @@ export default function ProductsPage() {
           }
         />
       ) : (
-        groups.map((group) => (
+        groups.map((group) => {
+          const labels = getEntityLabels(group.adapterKey);
+          return (
           <Stack key={group.key} spacing={1}>
             <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 0.5 }}>
               <Stack spacing={0.25} sx={{ minWidth: 0 }}>
@@ -157,7 +159,7 @@ export default function ProductsPage() {
                   {group.name}
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
-                  {group.summaryText} · {group.totalTenants} companies
+                  {group.summaryText} · {group.totalTenants} {labels.pluralLower}
                 </Typography>
               </Stack>
               <Button
@@ -211,7 +213,8 @@ export default function ProductsPage() {
               })}
             </AppCard>
           </Stack>
-        ))
+          );
+        })
       )}
 
       <Menu

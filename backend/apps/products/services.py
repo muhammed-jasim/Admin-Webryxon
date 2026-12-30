@@ -65,6 +65,10 @@ def upsert_plan(product, pdata):
         defaults["monthly_price"] = pdata["monthly_price"]
     if pdata.get("yearly_price") is not None:
         defaults["yearly_price"] = pdata["yearly_price"]
+    if pdata.get("currency"):
+        defaults["currency"] = str(pdata["currency"]).strip().upper()[:10]
+    if pdata.get("is_active") is not None:
+        defaults["is_active"] = bool(pdata["is_active"])
     if pdata.get("trial_days"):
         defaults["trial_days"] = int(pdata["trial_days"])
 

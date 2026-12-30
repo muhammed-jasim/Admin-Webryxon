@@ -62,9 +62,36 @@ export function getProductGroupKey(product: Pick<Product, 'name' | 'slug'>): str
   return slugifyKey(base) || product.slug;
 }
 
+export function isSpeakAdapter(adapterKey: string | null | undefined): boolean {
+  return (adapterKey || '').trim().toLowerCase() === 'speak';
+}
+
+export function getEntityLabels(adapterKey: string | null | undefined): {
+  singular: string;
+  plural: string;
+  pluralLower: string;
+  singularLower: string;
+} {
+  if (isSpeakAdapter(adapterKey)) {
+    return {
+      singular: 'User',
+      plural: 'Users',
+      pluralLower: 'users',
+      singularLower: 'user',
+    };
+  }
+  return {
+    singular: 'Company',
+    plural: 'Companies',
+    pluralLower: 'companies',
+    singularLower: 'company',
+  };
+}
+
 export interface ProductGroup {
   key: string;
   name: string;
+  adapterKey: string;
   servers: Product[];
   environments: Array<{
     envKey: string;
@@ -125,6 +152,7 @@ export function groupProducts(products: Product[]): ProductGroup[] {
     groups.push({
       key,
       name,
+      adapterKey: servers[0].adapter_key || 'erp',
       servers,
       environments: servers.map((server) => ({
         envKey: server.environment,

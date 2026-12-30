@@ -40,6 +40,8 @@ interface ServerFormSheetProps {
   server?: Product | null;
   /** Optional default product name prefix when adding an environment inside a product. */
   defaultNamePrefix?: string;
+  /** Optional default adapter key when adding an environment inside a product. */
+  defaultAdapterKey?: string;
   onSaved: (saved: Product) => void;
 }
 
@@ -48,12 +50,14 @@ export default function ServerFormSheet({
   onClose,
   server,
   defaultNamePrefix,
+  defaultAdapterKey,
   onSaved,
 }: ServerFormSheetProps) {
   const dispatch = useDispatch<AppDispatch>();
   const confirm = useConfirm();
   const isEdit = Boolean(server);
 
+  const [adapterKey, setAdapterKey] = useState<'erp' | 'speak'>('erp');
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [slugTouched, setSlugTouched] = useState(false);
@@ -71,6 +75,7 @@ export default function ServerFormSheet({
     if (!open) return;
     setError(null);
     if (server) {
+      setAdapterKey(server.adapter_key === 'speak' ? 'speak' : 'erp');
       setName(server.name);
       setSlug(server.slug);
       setSlugTouched(true);
@@ -82,6 +87,11 @@ export default function ServerFormSheet({
       setSortOrder(String(server.sort_order ?? 0));
       setFlags(server.feature_flags ?? {});
     } else {
+      const nextAdapter: 'erp' | 'speak' =
+        defaultAdapterKey === 'speak' || (defaultNamePrefix || '').toLowerCase().includes('speak')
+          ? 'speak'
+          : 'erp';
+      setAdapterKey(nextAdapter);
       const initialName = defaultNamePrefix ? `${defaultNamePrefix} — Test` : '';
       setName(initialName);
       setSlug(initialName ? slugify(initialName) : '');
@@ -92,9 +102,13 @@ export default function ServerFormSheet({
       setApiKey('');
       setStatus('active');
       setSortOrder('0');
-      setFlags({ platform_api: true, manual_plan_requests: true, sync_enabled: true });
+      setFlags({
+        platform_api: true,
+        manual_plan_requests: nextAdapter === 'erp',
+        sync_enabled: true,
+      });
     }
-  }, [open, server, defaultNamePrefix]);
+  }, [open, server, defaultNamePrefix, defaultAdapterKey]);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -147,7 +161,7 @@ export default function ServerFormSheet({
           api_key: apiKey.trim() || undefined,
           status,
           environment,
-          adapter_key: 'erp',
+          adapter_key: adapterKey,
           sort_order: Math.max(0, Math.trunc(Number(sortOrder) || 0)),
         });
         dispatch(showSnackbar({ message: `${res.data.name} added.`, severity: 'success' }));
@@ -187,6 +201,25 @@ export default function ServerFormSheet({
         <Stack spacing={2}>
           {error && <Alert severity="error">{error}</Alert>}
 
+          {!isEdit && (
+            <FormField
+              select
+              label="Product type"
+              value={adapterKey}
+              onChange={(e) => {
+                const next = e.target.value === 'speak' ? 'speak' : 'erp';
+                setAdapterKey(next);
+                if (!slugTouched && !name.trim()) {
+                  setName(next === 'speak' ? 'Webryxon Speak — Production' : 'Webryxon ERP — Production');
+                }
+              }}
+              helperText="Select which Webryxon product API this server connects to."
+            >
+              <MenuItem value="erp">Webryxon ERP</MenuItem>
+              <MenuItem value="speak">Webryxon Speak</MenuItem>
+            </FormField>
+          )}
+
           <FormField
             select
             label="Environment"
@@ -207,7 +240,9 @@ export default function ServerFormSheet({
               setName(e.target.value);
               if (!isEdit && !slugTouched) setSlug(slugify(e.target.value));
             }}
-            placeholder="Webryxon ERP — Production"
+            placeholder={
+              adapterKey === 'speak' ? 'Webryxon Speak — Production' : 'Webryxon ERP — Production'
+            }
             required
           />
 
@@ -219,7 +254,7 @@ export default function ServerFormSheet({
                 setSlugTouched(true);
                 setSlug(e.target.value);
               }}
-              placeholder="erp-prod"
+              placeholder={adapterKey === 'speak' ? 'speak' : 'erp-prod'}
               helperText="Lowercase letters, numbers, and dashes."
               required
             />
@@ -231,7 +266,11 @@ export default function ServerFormSheet({
             inputMode="url"
             value={baseUrl}
             onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder="https://webryxon-erp.onrender.com/api/platform/v1"
+            placeholder={
+              adapterKey === 'speak'
+                ? 'https://webryxon-speak-api.onrender.com/api/platform/v1'
+                : 'https://webryxon-erp.onrender.com/api/platform/v1'
+            }
           />
 
           <FormField

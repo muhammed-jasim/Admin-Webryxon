@@ -17,6 +17,7 @@ import { useConfirm } from '../../components/common/ConfirmDialog';
 import { ErrorStateView, LoadingView } from '../../components/common/StateViews';
 import { formatCurrency, formatDate, formatRelative } from '../../utils/format';
 import {
+  getEntityLabels,
   getEnvironmentLabel,
   getProductBaseName,
   getProductGroupKey,
@@ -88,6 +89,7 @@ export default function ProductDetailPage() {
 
   const envLabel = product ? getEnvironmentLabel(product.environment, product.base_url) : '';
   const groupKey = product ? getProductGroupKey(product) : '';
+  const labels = getEntityLabels(product?.adapter_key);
 
   useTopBar({
     title: product ? getProductBaseName(product.name) : 'Server',
@@ -222,7 +224,7 @@ export default function ProductDetailPage() {
       </AppCard>
 
       <AppCard padding={0}>
-        <ListRow title="Companies" badge={<Typography variant="subtitle2">{product.tenants_count}</Typography>} />
+        <ListRow title={labels.plural} badge={<Typography variant="subtitle2">{product.tenants_count}</Typography>} />
         <ListRow title="Active subscriptions" badge={<Typography variant="subtitle2">{product.active_subscriptions_count}</Typography>} />
         <ListRow title="Plans" badge={<Typography variant="subtitle2">{product.plans_count}</Typography>} />
         <ListRow
@@ -253,7 +255,7 @@ export default function ProductDetailPage() {
 
       {tenants.length > 0 && (
         <Stack spacing={1}>
-          <Typography variant="subtitle1">Recent companies</Typography>
+          <Typography variant="subtitle1">Recent {labels.pluralLower}</Typography>
           <AppCard padding={0}>
             {tenants.map((tenant, idx) => (
               <ListRow

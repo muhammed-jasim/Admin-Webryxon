@@ -92,8 +92,10 @@ class TenantUserSerializer(serializers.ModelSerializer):
 class TenantSerializer(serializers.ModelSerializer):
     product_slug = serializers.CharField(source="product.slug", read_only=True)
     product_name = serializers.CharField(source="product.name", read_only=True)
+    product_adapter_key = serializers.CharField(source="product.adapter_key", read_only=True)
     subscription = SubscriptionSerializer(read_only=True)
     users_count = serializers.SerializerMethodField()
+    learner_profile = serializers.SerializerMethodField()
 
     class Meta:
         model = Tenant
@@ -102,6 +104,7 @@ class TenantSerializer(serializers.ModelSerializer):
             "product",
             "product_slug",
             "product_name",
+            "product_adapter_key",
             "external_id",
             "name",
             "owner_name",
@@ -119,6 +122,7 @@ class TenantSerializer(serializers.ModelSerializer):
             "is_onboarded",
             "is_active",
             "usage_summary",
+            "learner_profile",
             "users_count",
             "external_created_at",
             "subscription",
@@ -128,3 +132,8 @@ class TenantSerializer(serializers.ModelSerializer):
 
     def get_users_count(self, obj):
         return obj.users.count()
+
+    def get_learner_profile(self, obj):
+        raw = obj.raw if isinstance(obj.raw, dict) else {}
+        profile = raw.get("learner_profile")
+        return profile if isinstance(profile, dict) else None

@@ -65,6 +65,11 @@ services:
         sync: false
       - key: ERP_PLATFORM_API_KEY
         sync: false
+      # Speak product seed (used by seed_speak_product).
+      - key: SPEAK_BASE_URL
+        sync: false
+      - key: SPEAK_PLATFORM_API_KEY
+        sync: false
 
   - type: web
     name: webryxon-admin-web
@@ -116,4 +121,8 @@ services:
       - key: ERP_BASE_URL
         sync: false
       - key: ERP_PLATFORM_API_KEY
+        sync: false
+      - key: SPEAK_BASE_URL
+        sync: false
+      - key: SPEAK_PLATFORM_API_KEY
         sync: false

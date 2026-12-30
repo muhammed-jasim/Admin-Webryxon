@@ -1,9 +1,11 @@
 """Product adapter registry: one adapter class per adapter_key."""
 from apps.products.adapters.base import BaseProductAdapter, ProductUpstreamError
 from apps.products.adapters.erp import ERPAdapter
+from apps.products.adapters.speak import SpeakAdapter
 
 ADAPTERS = {
     "erp": ERPAdapter,
+    "speak": SpeakAdapter,
 }
 
 
@@ -17,4 +19,11 @@ def get_adapter(product):
     return cls(product)
 
 
-__all__ = ["ADAPTERS", "BaseProductAdapter", "ERPAdapter", "ProductUpstreamError", "get_adapter"]
+__all__ = [
+    "ADAPTERS",
+    "BaseProductAdapter",
+    "ERPAdapter",
+    "SpeakAdapter",
+    "ProductUpstreamError",
+    "get_adapter",
+]

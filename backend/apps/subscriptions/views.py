@@ -106,6 +106,9 @@ def _detail_payload(tenant):
     sub = getattr(tenant, "subscription", None)
     data["plan_detail"] = PlanSerializer(sub.plan).data if (sub and sub.plan_id) else None
     data["company_users"] = TenantUserSerializer(tenant.users.all(), many=True).data
+    raw = tenant.raw if isinstance(tenant.raw, dict) else {}
+    if isinstance(raw.get("recent_sessions"), list):
+        data["recent_sessions"] = raw["recent_sessions"]
     entries = (
         AuditLog.objects.filter(target_type="tenant", target_id=str(tenant.pk)).order_by("-created_at")[:20]
     )
@@ -493,7 +496,7 @@ class BulkActionSerializer(serializers.Serializer):
 
 
 class TenantProfileUpdateSerializer(serializers.Serializer):
-    """Whitelisted company/owner fields for POST tenants/<id>/update-profile/."""
+    """Whitelisted company/owner (ERP) + learner (Speak) fields for update-profile/."""
 
     name = serializers.CharField(max_length=150, required=False)
     phone = serializers.CharField(max_length=30, required=False, allow_blank=True)
@@ -505,9 +508,17 @@ class TenantProfileUpdateSerializer(serializers.Serializer):
     is_active = serializers.BooleanField(required=False)
     industry_profile_code = serializers.SlugField(required=False)
     industry_subtype = serializers.CharField(max_length=40, required=False, allow_blank=True)
-    owner_name = serializers.CharField(max_length=120, required=False)
+    owner_name = serializers.CharField(max_length=120, required=False, allow_blank=True)
     owner_email = serializers.EmailField(required=False)
     owner_phone = serializers.CharField(max_length=30, required=False, allow_blank=True)
+    # Speak learner-specific fields (passed through cleanly to SpeakAdapter)
+    full_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    email = serializers.EmailField(required=False)
+    native_language = serializers.CharField(max_length=24, required=False)
+    preferred_language_level = serializers.CharField(max_length=20, required=False)
+    country = serializers.CharField(max_length=2, required=False)
+    daily_goal_minutes = serializers.IntegerField(min_value=5, max_value=180, required=False)
+    onboarding_completed = serializers.BooleanField(required=False)
 
 
 class SetUserActiveSerializer(serializers.Serializer):
